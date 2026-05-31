@@ -1,0 +1,29 @@
+{
+  "type": "recorder",
+  "label": "Recorder",
+  "version": "0.4.0",
+  "description": "Enregistre un flux MXL vers un fichier. Profils codec (proxy/mezzanine/archive/ProRes/DNxHD), N flux audio indépendants, segmentation automatique et nommage par template.",
+  "nav": { "section": "medias", "label": "Medias", "route": "/medias", "order": 20 },
+  "script_template": "script.py",
+  "ui": { "control_html": "control.html", "control_js": "control.js", "control_css": "control.css" },
+  "deploy_defaults": {
+    "video_shm": "", "audio_shm": "", "audio_count": 1,
+    "width": 1280, "height": 720, "fps": 25,
+    "media_root": "/mnt/media", "profile": "proxy",
+    "segment_duration": 0, "name_template": "rec_%date%_%heure%"
+  },
+  "config_schema": [
+    { "key": "audio_count", "label": "Flux audio", "type": "number", "min": 1, "max": 8, "default": 1 }
+  ],
+  "media_volume": true,
+  "wiring": {
+    "produces": [],
+    "consumes": [
+      { "essence": "video", "state_field": "video_shm", "label": "Vidéo" },
+      { "essence": "audio", "repeat": "audio_count", "state_field": "audio_shm_{i}", "label": "Audio {i1}" }
+    ],
+    "mode": "hot-wire",
+    "state_endpoint": "/status"
+  },
+  "control": { "endpoints": ["/start", "/stop", "/status", "/input", "/clips", "/clips/delete"] }
+}

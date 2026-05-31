@@ -1,0 +1,532 @@
+/* ── Recorder broadcast — scopé sous .rc-ctl ──────────────────────────────── */
+
+/* Couleur sémantique enregistrement — rouge désaturé, lisible sur dark */
+:root {
+  --rc-rec:        oklch(0.65 0.18 25);
+  --rc-rec-soft:   oklch(0.65 0.18 25 / 0.12);
+  --rc-rec-border: oklch(0.65 0.18 25 / 0.35);
+  --rc-rec-dim:    oklch(0.50 0.12 25);
+}
+
+.rc-ctl {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  color: var(--text);
+}
+
+/* Bannières projet */
+.rc-project-banner,
+.rc-noproject-banner {
+  padding: 5px 12px;
+  font-size: 0.8em;
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+/* ── Statut principal ───────────────────────────────────────────────────── */
+
+.rc-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--border);
+  transition: background 200ms, border-color 200ms;
+}
+
+.rc-ctl[data-rec="true"] .rc-head {
+  background: var(--rc-rec-soft);
+  border-color: var(--rc-rec-border);
+}
+
+.rc-head-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Pastille de statut */
+.rc-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--status-unknown-fg);
+  flex-shrink: 0;
+  transition: background 200ms;
+}
+
+.rc-ctl[data-rec="true"] .rc-dot {
+  background: var(--rc-rec);
+  animation: rc-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes rc-pulse {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.35; }
+}
+
+.rc-state-label {
+  font-size: 0.78em;
+  font-weight: 600;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  transition: color 200ms;
+}
+
+.rc-ctl[data-rec="true"] .rc-state-label {
+  color: var(--rc-rec);
+}
+
+.rc-head-stats {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-family: var(--font-mono);
+}
+
+.rc-stat {
+  font-size: 1.25em;
+  font-weight: 500;
+  color: var(--text-muted);
+  transition: color 200ms;
+}
+
+.rc-ctl[data-rec="true"] .rc-stat {
+  color: var(--text-strong);
+}
+
+.rc-sep {
+  color: var(--border);
+  font-size: 1em;
+  user-select: none;
+}
+
+.rc-head-meta {
+  display: flex;
+  gap: 12px;
+  font-family: var(--font-mono);
+  font-size: 0.78em;
+  color: var(--text-muted);
+  min-height: 1em;
+}
+
+.rc-clip-info { opacity: 0.7; }
+
+.rc-filename {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+/* ── Transport ──────────────────────────────────────────────────────────── */
+
+.rc-transport {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+/* Bouton REC */
+.btn-rec {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 16px;
+  background: var(--rc-rec-soft);
+  border: 1px solid var(--rc-rec-border);
+  border-radius: 4px;
+  color: var(--rc-rec);
+  font-size: 0.85em;
+  font-weight: 600;
+  cursor: pointer;
+  letter-spacing: 0.3px;
+  transition: background 120ms, border-color 120ms;
+}
+
+.btn-rec:hover {
+  background: oklch(0.65 0.18 25 / 0.2);
+  border-color: var(--rc-rec);
+}
+
+.rc-ctl[data-rec="true"] .btn-rec {
+  background: var(--rc-rec-soft);
+  border-color: var(--rc-rec-border);
+  color: var(--rc-dim, var(--text-muted));
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.rc-rec-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+/* Bouton STOP */
+.btn-stop {
+  padding: 7px 14px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text-muted);
+  font-size: 0.85em;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 120ms, color 120ms;
+}
+
+.rc-ctl[data-rec="true"] .btn-stop {
+  border-color: var(--rc-rec-border);
+  color: var(--text);
+}
+
+.btn-stop:hover {
+  border-color: var(--text-muted);
+  color: var(--text);
+}
+
+/* Boutons ghost */
+.btn-ghost {
+  padding: 7px 12px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text-muted);
+  font-size: 0.82em;
+  cursor: pointer;
+  transition: border-color 120ms, color 120ms;
+}
+
+.btn-ghost:hover {
+  border-color: var(--border-soft, var(--border));
+  color: var(--text);
+}
+
+.rc-version {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 0.72em;
+  color: var(--text-muted);
+  opacity: 0.45;
+}
+
+/* ── Configuration ──────────────────────────────────────────────────────── */
+
+.rc-config {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.rc-section {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.rc-section-hd {
+  font-size: 0.72em;
+  font-weight: 600;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  white-space: nowrap;
+  min-width: 88px;
+  padding-top: 2px;
+}
+
+.rc-section-body {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 4px 0;
+}
+
+/* Sources — affichage lecture seule */
+.rc-sources-info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.rc-source-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.rc-source-label {
+  font-size: 0.72em;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.rc-source-shm {
+  font-family: var(--font-mono);
+  font-size: 0.82em;
+  color: var(--text);
+}
+
+.rc-source-none {
+  color: var(--text-muted);
+  font-style: italic;
+  font-family: inherit;
+}
+
+.rc-source-fmt {
+  font-family: var(--font-mono);
+  font-size: 0.75em;
+  color: var(--text-muted);
+}
+
+.rc-source-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--border);
+  flex-shrink: 0;
+}
+
+.rc-ctl input {
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 5px 8px;
+  font-size: 0.85em;
+  font-family: var(--font-mono);
+  min-width: 160px;
+  transition: border-color 120ms;
+}
+
+.rc-ctl input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+/* Groupes de boutons (profil / segmentation) */
+.rc-seg-group {
+  display: flex;
+  gap: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.rc-profile-btn,
+.rc-seg-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 6px 14px;
+  background: transparent;
+  border: none;
+  border-right: 1px solid var(--border);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 120ms, color 120ms;
+  white-space: nowrap;
+}
+
+.rc-profile-btn:last-child,
+.rc-seg-btn:last-child { border-right: none; }
+
+.rc-profile-btn:hover,
+.rc-seg-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.rc-profile-btn.active,
+.rc-seg-btn.active {
+  background: var(--bg-selected);
+  color: var(--text-strong);
+}
+
+.rc-pb-name {
+  font-size: 0.82em;
+  font-weight: 500;
+}
+
+.rc-pb-desc {
+  font-size: 0.7em;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  opacity: 0.8;
+}
+
+.rc-profile-btn.active .rc-pb-desc,
+.rc-profile-btn:hover .rc-pb-desc { opacity: 1; }
+
+.rc-seg-btn { font-size: 0.82em; font-weight: 500; }
+
+/* Encodage multi-famille */
+.rc-section-body--col { flex-direction: column; align-items: flex-start; gap: 6px; }
+
+.rc-profile-family { display: flex; align-items: center; gap: 10px; }
+
+.rc-family-label {
+  font-size: 0.72em;
+  color: var(--text-muted);
+  white-space: nowrap;
+  min-width: 110px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rc-family-note {
+  font-size: 0.85em;
+  opacity: 0.6;
+  font-style: italic;
+}
+
+/* Boutons DNxHD : avertissement visuel discret */
+.rc-profile-btn--dnx .rc-pb-name { opacity: 0.9; }
+.rc-profile-btn--dnx .rc-pb-desc { opacity: 0.65; }
+
+/* Nommage */
+.rc-tpl-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex: 1;
+  flex-wrap: wrap;
+}
+
+.rc-tpl {
+  flex: 1;
+  min-width: 180px;
+}
+
+.rc-chips { display: flex; gap: 4px; }
+
+.rc-tpl-chip {
+  padding: 4px 8px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.75em;
+  cursor: pointer;
+  transition: border-color 120ms, color 120ms;
+}
+
+.rc-tpl-chip:hover { border-color: var(--accent); color: var(--accent); }
+
+/* ── Bibliothèque ───────────────────────────────────────────────────────── */
+
+.rc-library { display: flex; flex-direction: column; }
+
+.rc-library-hd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.rc-library-count {
+  font-family: var(--font-mono);
+  font-size: 0.75em;
+  color: var(--text-muted);
+  opacity: 0.7;
+}
+
+.rc-refresh-clips {
+  margin-left: auto;
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 1em;
+  padding: 2px 6px;
+  border-radius: 3px;
+  transition: color 120ms;
+}
+
+.rc-refresh-clips:hover { color: var(--text); }
+
+.rc-clips-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.rc-clips-empty {
+  padding: 14px 16px;
+  font-size: 0.82em;
+  color: var(--text-muted);
+}
+
+.rc-clip-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 16px;
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 0.78em;
+  transition: background 100ms;
+}
+
+.rc-clip-row:last-child { border-bottom: none; }
+.rc-clip-row:hover { background: var(--bg-hover); }
+
+.rc-clip-row[data-live="true"] {
+  background: var(--rc-rec-soft);
+}
+
+.rc-clip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  min-width: 0;
+}
+
+.rc-clip-meta { color: var(--text-muted); white-space: nowrap; }
+
+.rc-clip-live-badge {
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 0.78em;
+  font-weight: 600;
+  background: var(--rc-rec);
+  color: oklch(0.15 0.02 25);
+  letter-spacing: 0.5px;
+}
+
+.rc-clip-del {
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  color: var(--text-muted);
+  font-size: 0.85em;
+  padding: 2px 8px;
+  cursor: pointer;
+  transition: border-color 120ms, color 120ms;
+  white-space: nowrap;
+}
+
+.rc-clip-del:hover { border-color: var(--rc-rec-border); color: var(--rc-rec); }

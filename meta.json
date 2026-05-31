@@ -1,0 +1,14 @@
+{
+  "published_at": "2026-05-30",
+  "changes": [
+    "Profils codec : proxy (H.264 veryfast 8 Mb/s yuv420p), mezzanine (H.264 slow 50 Mb/s yuv422p), archive (FFV1 lossless yuv422p + PCM).",
+    "Segmentation automatique : coupe propre du clip courant et démarrage d'un nouveau après la durée configurée (10 min / 30 min / 1 h).",
+    "Nommage par template : variables %date%, %heure%, %n% résolues au démarrage de chaque clip.",
+    "Endpoint /clips : liste les fichiers enregistrés dans MEDIA_ROOT (nom, taille, mtime).",
+    "Endpoint /clips/delete : suppression d'un clip individuel (refus si clip live en cours).",
+    "Bibliothèque de clips dans l'UI : liste dépliable avec taille, date, badge live et bouton Supprimer."
+    "Statut enrichi : profil actif, numéro de clip, durée de segment."
+  ],
+  "fixes": [],
+  "known_bugs": []
+}

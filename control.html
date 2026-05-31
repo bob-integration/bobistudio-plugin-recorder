@@ -1,0 +1,164 @@
+<div class="rc-ctl">
+  <div class="rc-project-banner" style="display:none">
+    Stockage : <strong class="rc-project-name"></strong>
+  </div>
+  <div class="rc-noproject-banner" style="display:none">
+    Stockage : tous les projets (aucun projet assigné)
+  </div>
+
+  <!-- Statut principal -->
+  <div class="rc-head">
+    <div class="rc-head-state">
+      <span class="rc-dot" aria-hidden="true"></span>
+      <span class="rc-state-label">Arrêté</span>
+    </div>
+    <div class="rc-head-stats">
+      <span class="rc-stat rc-dur" aria-label="Durée">—</span>
+      <span class="rc-sep" aria-hidden="true">·</span>
+      <span class="rc-stat rc-size" aria-label="Taille">—</span>
+      <span class="rc-sep" aria-hidden="true">·</span>
+      <span class="rc-stat rc-fps" aria-label="FPS">—</span>
+    </div>
+    <div class="rc-head-meta">
+      <span class="rc-clip-info"></span>
+      <span class="rc-filename"></span>
+    </div>
+  </div>
+
+  <!-- Transport -->
+  <div class="rc-transport">
+    <button class="rc-start btn-rec" aria-label="Démarrer l'enregistrement">
+      <span class="rc-rec-dot" aria-hidden="true"></span>Enregistrer
+    </button>
+    <button class="rc-stop btn-stop" aria-label="Arrêter l'enregistrement">Arrêter</button>
+    <button class="rc-newclip btn-ghost" title="Terminer le clip en cours et en démarrer un nouveau">Nouveau clip</button>
+    <button class="rc-monitor btn-ghost">Monitoring</button>
+    <span class="rc-version"></span>
+  </div>
+
+  <!-- Configuration -->
+  <div class="rc-config">
+
+    <div class="rc-section">
+      <div class="rc-section-hd">Sources</div>
+      <div class="rc-section-body rc-sources-info">
+        <div class="rc-source-item rc-source-video">
+          <span class="rc-source-label">Vidéo</span>
+          <span class="rc-source-shm rc-source-none">— aucun câble</span>
+          <span class="rc-source-fmt"></span>
+        </div>
+        <div class="rc-sources-audio"></div>
+      </div>
+    </div>
+
+    <div class="rc-section rc-section-encodage">
+      <div class="rc-section-hd">Encodage</div>
+      <div class="rc-section-body rc-section-body--col">
+
+        <div class="rc-profile-family">
+          <span class="rc-family-label">H.264 / FFV1</span>
+          <div class="rc-seg-group" role="group" aria-label="Profil H.264">
+            <button class="rc-profile-btn" data-val="proxy">
+              <span class="rc-pb-name">Proxy</span>
+              <span class="rc-pb-desc">H.264 · 8 Mb/s</span>
+            </button>
+            <button class="rc-profile-btn" data-val="mezzanine">
+              <span class="rc-pb-name">Mezzanine</span>
+              <span class="rc-pb-desc">H.264 · 50 Mb/s</span>
+            </button>
+            <button class="rc-profile-btn" data-val="archive">
+              <span class="rc-pb-name">Archive</span>
+              <span class="rc-pb-desc">FFV1 · lossless</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="rc-profile-family">
+          <span class="rc-family-label">Apple ProRes</span>
+          <div class="rc-seg-group" role="group" aria-label="Profil ProRes">
+            <button class="rc-profile-btn" data-val="prores_proxy">
+              <span class="rc-pb-name">Proxy</span>
+              <span class="rc-pb-desc">~45 Mb/s</span>
+            </button>
+            <button class="rc-profile-btn" data-val="prores_lt">
+              <span class="rc-pb-name">LT</span>
+              <span class="rc-pb-desc">~102 Mb/s</span>
+            </button>
+            <button class="rc-profile-btn" data-val="prores_422">
+              <span class="rc-pb-name">422</span>
+              <span class="rc-pb-desc">~147 Mb/s</span>
+            </button>
+            <button class="rc-profile-btn" data-val="prores_hq">
+              <span class="rc-pb-name">HQ</span>
+              <span class="rc-pb-desc">~220 Mb/s</span>
+            </button>
+            <button class="rc-profile-btn" data-val="prores_4444">
+              <span class="rc-pb-name">4444</span>
+              <span class="rc-pb-desc">~330 Mb/s</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="rc-profile-family">
+          <span class="rc-family-label">Avid DNxHD <span class="rc-family-note">1080p uniquement</span></span>
+          <div class="rc-seg-group" role="group" aria-label="Profil DNxHD">
+            <button class="rc-profile-btn rc-profile-btn--dnx" data-val="dnxhd_sq"
+                    title="1920×1080 @ 23.976 / 25 / 29.97 fps">
+              <span class="rc-pb-name">SQ</span>
+              <span class="rc-pb-desc">115 Mb/s</span>
+            </button>
+            <button class="rc-profile-btn rc-profile-btn--dnx" data-val="dnxhd_hq"
+                    title="1920×1080 @ 23.976 / 25 / 29.97 / 50 / 59.94 fps">
+              <span class="rc-pb-name">HQ</span>
+              <span class="rc-pb-desc">175 Mb/s</span>
+            </button>
+            <button class="rc-profile-btn rc-profile-btn--dnx" data-val="dnxhd_hqx"
+                    title="1920×1080 @ 23.976 / 25 / 29.97 / 50 / 59.94 fps">
+              <span class="rc-pb-name">HQX</span>
+              <span class="rc-pb-desc">220 Mb/s</span>
+            </button>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <div class="rc-section">
+      <div class="rc-section-hd">Segmentation</div>
+      <div class="rc-section-body">
+        <div class="rc-seg-group" role="group" aria-label="Durée des segments">
+          <button class="rc-seg-btn" data-val="0">Continue</button>
+          <button class="rc-seg-btn" data-val="600">10 min</button>
+          <button class="rc-seg-btn" data-val="1800">30 min</button>
+          <button class="rc-seg-btn" data-val="3600">1 h</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="rc-section">
+      <div class="rc-section-hd">Nommage</div>
+      <div class="rc-section-body">
+        <div class="rc-tpl-row">
+          <input class="rc-tpl" placeholder="rec_%date%_%heure%" spellcheck="false">
+          <div class="rc-chips">
+            <button class="rc-tpl-chip" data-var="%date%">%date%</button>
+            <button class="rc-tpl-chip" data-var="%heure%">%heure%</button>
+            <button class="rc-tpl-chip" data-var="%n%">%n%</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Bibliothèque -->
+  <div class="rc-library">
+    <div class="rc-library-hd">
+      <span class="rc-section-hd">Bibliothèque</span>
+      <span class="rc-library-count"></span>
+      <button class="rc-refresh-clips" title="Rafraîchir" aria-label="Rafraîchir la bibliothèque">↺</button>
+    </div>
+    <div class="rc-clips-list"></div>
+  </div>
+
+</div>

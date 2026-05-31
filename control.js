@@ -1,0 +1,254 @@
+window.MXLPlugins = window.MXLPlugins || {};
+window.MXLPlugins["recorder"] = {
+  mount(el, vmid, ctx) {
+    const toast = (ctx && ctx.toast) || (() => {});
+    const inst  = (ctx && ctx.instance) || {};
+
+    // Bannière projet
+    const _pb = el.querySelector('.rc-project-banner'), _npb = el.querySelector('.rc-noproject-banner');
+    if (inst.project) { if (_pb) { _pb.style.display=''; _pb.querySelector('.rc-project-name').textContent=inst.project.name; } }
+    else              { if (_npb) _npb.style.display=''; }
+
+    const api = (path, body) => fetch(`/api/containers/${vmid}/plugin${path}`, {
+      method:  body === undefined ? 'GET' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    body === undefined ? undefined : JSON.stringify(body || {}),
+    });
+    const $ = s => el.querySelector(s);
+    let lastStatus = {};
+    let _initialSyncDone = false;
+
+    // ── Affichage sources (lecture seule, depuis /status) ────────────────
+    function renderSourceInto(item, shm, fmt) {
+      item.innerHTML =
+        `<span class="rc-source-shm${shm ? '' : ' rc-source-none'}">${shm || '— aucun câble'}</span>` +
+        `<span class="rc-source-fmt">${fmt || ''}</span>`;
+    }
+    function renderSource(item, shm, fmt) {
+      const shmEl = item.querySelector('.rc-source-shm');
+      const fmtEl = item.querySelector('.rc-source-fmt');
+      if (!shm) {
+        shmEl.textContent = '— aucun câble';
+        shmEl.classList.add('rc-source-none');
+        fmtEl.textContent = '';
+      } else {
+        shmEl.textContent = shm;
+        shmEl.classList.remove('rc-source-none');
+        fmtEl.textContent = fmt || '';
+      }
+    }
+
+    // ── Profil : boutons segmentés ───────────────────────────────────────
+    let _profile = 'proxy';
+    function setProfile(val) {
+      _profile = val;
+      el.querySelectorAll('.rc-profile-btn').forEach(b => b.classList.toggle('active', b.dataset.val === val));
+    }
+    el.querySelectorAll('.rc-profile-btn').forEach(b => {
+      b.onclick = () => setProfile(b.dataset.val);
+    });
+    setProfile('proxy');
+
+    // ── Segmentation : boutons segmentés ────────────────────────────────
+    let _seg = 0;
+    function setSeg(val) {
+      _seg = parseInt(val, 10);
+      el.querySelectorAll('.rc-seg-btn').forEach(b => b.classList.toggle('active', b.dataset.val === String(val)));
+    }
+    el.querySelectorAll('.rc-seg-btn').forEach(b => {
+      b.onclick = () => setSeg(b.dataset.val);
+    });
+    setSeg(0);
+
+    // ── Template de nommage ──────────────────────────────────────────────
+    function insertAtCursor(input, text) {
+      const s = input.selectionStart, e = input.selectionEnd;
+      input.value = input.value.slice(0, s) + text + input.value.slice(e);
+      input.selectionStart = input.selectionEnd = s + text.length;
+      input.focus();
+    }
+    el.querySelectorAll('.rc-tpl-chip').forEach(chip => {
+      chip.onclick = () => insertAtCursor($('.rc-tpl'), chip.dataset.var);
+    });
+
+    // ── Formatters ───────────────────────────────────────────────────────
+    function fmtDur(s) {
+      s = Math.floor(s || 0);
+      const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+      return h > 0
+        ? `${h}:${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}`
+        : `${m}:${String(sec).padStart(2,'0')}`;
+    }
+    function fmtSize(b) {
+      if (!b) return '0 Mo';
+      return b < 1073741824
+        ? (b / 1048576).toFixed(1) + ' Mo'
+        : (b / 1073741824).toFixed(2) + ' Go';
+    }
+
+    // ── Refresh état ─────────────────────────────────────────────────────
+    async function refresh() {
+      try {
+        const s = await (await api('/status')).json();
+        lastStatus = s;
+        const rec = !!s.recording;
+
+        // Classe d'état sur le root
+        el.dataset.rec = rec ? 'true' : 'false';
+
+        // Statut
+        $('.rc-state-label').textContent = rec ? 'REC' : 'Arrêté';
+
+        // Stats
+        $('.rc-dur').textContent  = rec ? fmtDur(s.duration_s) : '—';
+        $('.rc-size').textContent = rec ? fmtSize(s.size_bytes) : '—';
+        $('.rc-fps').textContent  = rec ? (s.fps || 0) + ' fps'  : '—';
+
+        // Meta
+        const clipInfo = rec && s.clip_counter > 0
+          ? `clip ${s.clip_counter}${_seg > 0 ? ' · seg ' + fmtDur(_seg) : ''}`
+          : '';
+        $('.rc-clip-info').textContent = clipInfo;
+        $('.rc-filename').textContent  = rec && s.file ? s.file.split('/').pop() : '';
+
+        // Sync sélecteurs au premier chargement uniquement (évite d'écraser les choix utilisateur)
+        if (!rec && !_initialSyncDone) {
+          if (s.profile) setProfile(s.profile);
+          const segVal = String(s.segment_duration || 0);
+          if (['0','600','1800','3600'].includes(segVal)) setSeg(segVal);
+          const tplInput = $('.rc-tpl');
+          if (!tplInput.matches(':focus')) tplInput.value = s.name_template || '';
+          _initialSyncDone = true;
+        } else if (!rec) {
+          const tplInput = $('.rc-tpl');
+          if (!tplInput.matches(':focus')) tplInput.value = s.name_template || '';
+        }
+
+        // Sources
+        const sv = s.source_video;
+        renderSource(
+          el.querySelector('.rc-source-video'),
+          sv ? sv.shm : (s.video_shm || null),
+          sv ? `${sv.width}×${sv.height} · ${sv.fps} fps · 4:${sv.chroma}` : ''
+        );
+        // Flux audio dynamiques
+        const audios = s.source_audios ||
+          (s.source_audio ? [s.source_audio] : [{shm: s.audio_shm||'', channels: 8, sample_rate: 48000, track: 1}]);
+        const audioContainer = el.querySelector('.rc-sources-audio');
+        audioContainer.innerHTML = '';
+        audios.forEach((sa, i) => {
+          const sep = document.createElement('div');
+          sep.className = 'rc-source-sep'; sep.setAttribute('aria-hidden', 'true');
+          audioContainer.appendChild(sep);
+          const item = document.createElement('div');
+          item.className = 'rc-source-item';
+          const label = document.createElement('span');
+          label.className = 'rc-source-label';
+          label.textContent = audios.length > 1 ? `Audio ${i + 1}` : 'Audio';
+          item.appendChild(label);
+          renderSourceInto(item, sa && sa.shm ? sa.shm : null,
+            sa && sa.shm ? `${sa.channels} ch · ${(sa.sample_rate/1000).toFixed(1)} kHz · piste ${sa.track}` : '');
+          audioContainer.appendChild(item);
+        });
+
+        $('.rc-version').textContent = 'v' + (s.plugin_version || '?');
+
+      } catch (e) {
+        el.dataset.rec = 'false';
+        $('.rc-state-label').textContent = 'indisponible';
+      }
+    }
+
+    function buildPayload() {
+      return {
+        profile:          _profile,
+        segment_duration: _seg,
+        name_template:    $('.rc-tpl').value.trim() || 'rec_%date%_%heure%',
+      };
+    }
+
+
+    // ── Transport ────────────────────────────────────────────────────────
+    $('.rc-start').onclick = async () => {
+      if (lastStatus.recording) { toast('Déjà en cours', 'warning'); return; }
+      await api('/start', buildPayload());
+      toast('Enregistrement démarré', 'info');
+      setTimeout(refresh, 500);
+    };
+
+    $('.rc-stop').onclick = async () => {
+      await api('/stop', {});
+      toast('Enregistrement arrêté', 'info');
+      setTimeout(refresh, 800);
+    };
+
+    $('.rc-newclip').onclick = async () => {
+      if (!lastStatus.recording) { toast('Pas en cours', 'warning'); return; }
+      await api('/stop', {});
+      await new Promise(r => setTimeout(r, 400));
+      await api('/start', buildPayload());
+      toast('Nouveau clip démarré', 'info');
+      setTimeout(refresh, 500);
+    };
+
+    $('.rc-monitor').onclick = () => {
+      const v = lastStatus.video_shm;
+      const a = lastStatus.audio_shm;
+      if (!v) { toast('Aucune source vidéo liée', 'warning'); return; }
+      if (window.MXLMonitor) window.MXLMonitor.send(v, (inst.hostname || 'recorder') + ' (source)', a);
+      else toast('Moniteur indisponible', 'warning');
+    };
+
+    // ── Bibliothèque ─────────────────────────────────────────────────────
+    async function loadClips() {
+      const list  = $('.rc-clips-list');
+      const count = $('.rc-library-count');
+      try {
+        const { clips } = await (await api('/clips')).json();
+        count.textContent = clips.length ? `${clips.length} clip${clips.length > 1 ? 's' : ''}` : '';
+        if (!clips.length) {
+          list.innerHTML = '<div class="rc-clips-empty">Aucun clip enregistré</div>';
+          return;
+        }
+        const liveFile = lastStatus.file ? lastStatus.file.split('/').pop() : '';
+        list.innerHTML = clips.map(c => {
+          const live = c.name === liveFile && lastStatus.recording;
+          const date = new Date(c.mtime * 1000);
+          const dateStr = date.toLocaleDateString('fr-FR', { day:'2-digit', month:'2-digit', year:'2-digit' })
+            + ' ' + date.toLocaleTimeString('fr-FR', { hour:'2-digit', minute:'2-digit' });
+          const dur = c.duration_s != null ? fmtDur(c.duration_s) : (live ? '…' : '—');
+          return `<div class="rc-clip-row" data-live="${live}" data-name="${c.name}">
+            <span class="rc-clip-name" title="${c.name}">${c.name}</span>
+            <span class="rc-clip-meta">${dur}</span>
+            <span class="rc-clip-meta">${fmtSize(c.size_bytes)}</span>
+            <span class="rc-clip-meta" style="opacity:0.65">${dateStr}</span>
+            ${live ? '<span class="rc-clip-live-badge">live</span>' : '<span></span>'}
+            <button class="rc-clip-del" data-name="${live ? '' : c.name}">${live ? '' : 'Supprimer'}</button>
+          </div>`;
+        }).join('');
+
+        list.querySelectorAll('.rc-clip-del[data-name]').forEach(btn => {
+          if (!btn.dataset.name) return;
+          btn.onclick = async (e) => {
+            e.stopPropagation();
+            if (!confirm(`Supprimer "${btn.dataset.name}" ?`)) return;
+            const r = await api('/clips/delete', { name: btn.dataset.name });
+            const j = await r.json();
+            if (j.ok) { toast('Clip supprimé', 'info'); loadClips(); }
+            else toast(j.error || 'Erreur suppression', 'error');
+          };
+        });
+      } catch (e) {
+        list.innerHTML = '<div class="rc-clips-empty">Erreur de chargement</div>';
+      }
+    }
+
+    $('.rc-refresh-clips').onclick = loadClips;
+
+    // ── Init ─────────────────────────────────────────────────────────────
+    refresh();
+    loadClips();
+    if (this._timer) clearInterval(this._timer);
+    this._timer = setInterval(() => { refresh(); if (lastStatus.recording) loadClips(); }, 2000);
+  },
+};

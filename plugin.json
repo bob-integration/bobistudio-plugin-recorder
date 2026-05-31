@@ -1,6 +1,7 @@
 {
   "type": "recorder",
   "label": "Recorder",
+  "badge": { "label": "Recorder", "class": "mode-media" },
   "version": "0.4.0",
   "description": "Enregistre un flux MXL vers un fichier. Profils codec (proxy/mezzanine/archive/ProRes/DNxHD), N flux audio indépendants, segmentation automatique et nommage par template.",
   "nav": { "section": "medias", "label": "Medias", "route": "/medias", "order": 20 },

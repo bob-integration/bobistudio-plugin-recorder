@@ -1,3 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 BOBI SAS, France
+# Auteur : Cyril Mazouer, pour le compte de BOBI SAS
+# Distribué sous licence GNU GPL v3 (ou ultérieure) ; voir le fichier LICENSE.
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Recorder Broadcast plugin — consumes video shm (YUV) + audio shm (s24le 8ch),
 # encodes with a selectable profile (proxy / mezzanine / archive) and writes
@@ -19,15 +24,23 @@ HEIGHT     = int(CONFIG.get("height") or 720)
 FPS        = int(round(float(CONFIG.get("fps") or 25))) or 25
 
 CHROMA  = str(CONFIG.get("chroma") or "422")
+# Profondeur du shm d'ENTRÉE (8/10/12 bits). Le pix_fmt d'encodage de sortie (PROFILES) est
+# indépendant : ffmpeg convertit la profondeur du shm vers celle du codec si besoin.
+BIT_DEPTH = int(CONFIG.get("bit_depth") or 8)
+_DEEP   = BIT_DEPTH >= 10
+_BPS    = 2 if _DEEP else 1
+_BLACK_B = (16 << (BIT_DEPTH - 8)).to_bytes(_BPS, "little")
+_NEUT_B  = (1 << (BIT_DEPTH - 1)).to_bytes(_BPS, "little")
 _CW     = {{"420": 2, "422": 2, "444": 1}}.get(CHROMA, 2)
 _CH     = {{"420": 2, "422": 1, "444": 1}}.get(CHROMA, 1)
-PIX_FMT = {{"420": "yuv420p", "422": "yuv422p", "444": "yuv444p"}}.get(CHROMA, "yuv422p")
+PIX_FMT = ({{"420": "yuv420p", "422": "yuv422p", "444": "yuv444p"}}.get(CHROMA, "yuv422p")
+           + (("12le" if BIT_DEPTH >= 12 else "10le") if _DEEP else ""))
 UV_W = WIDTH // _CW
 UV_H = HEIGHT // _CH
 V_HEADER_SIZE = 64
 V_RING_SIZE   = CONFIG.get("shm_video_ring", 10)
-Y_SIZE        = WIDTH * HEIGHT
-UV_SIZE       = UV_W * UV_H
+Y_SIZE        = WIDTH * HEIGHT * _BPS
+UV_SIZE       = UV_W * UV_H * _BPS
 V_FRAME_SIZE  = Y_SIZE + 2 * UV_SIZE
 V_TOTAL_SIZE  = V_HEADER_SIZE + V_RING_SIZE * V_FRAME_SIZE
 
@@ -41,7 +54,7 @@ A_TOTAL_SIZE  = A_HEADER_SIZE + A_RING_SIZE * A_CHUNK_SIZE
 AUDIO_COUNT = max(1, min(8, int(CONFIG.get("audio_count") or 1)))
 AUDIO_FIFOS = ["/tmp/recorder_audio_%d.raw" % i for i in range(AUDIO_COUNT)]
 
-EMPTY_FRAME = b"\x10" * Y_SIZE + b"\x80" * (2 * UV_SIZE)
+EMPTY_FRAME = _BLACK_B * (WIDTH * HEIGHT) + _NEUT_B * (2 * UV_W * UV_H)
 SILENCE     = bytes(A_CHUNK_SIZE)
 
 # proxy   : H.264 veryfast 8 Mb/s yuv420p  — édition légère, stockage minimal

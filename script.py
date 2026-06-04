@@ -199,7 +199,7 @@ def _build_ffmpeg_cmd(out, profile_name):
            "-s", "%dx%d" % (WIDTH, HEIGHT),
            "-r", str(FPS), "-thread_queue_size", "512", "-i", "pipe:0"]
     for fifo in AUDIO_FIFOS:
-        cmd += ["-f", "s24le", "-ar", str(A_SAMPLE_RATE), "-ac", str(A_CHANNELS),
+        cmd += ["-f", "s24be", "-ar", str(A_SAMPLE_RATE), "-ac", str(A_CHANNELS),
                 "-thread_queue_size", "512", "-i", fifo]
     cmd += ["-c:v", p["codec"]]
     if p["preset"]:

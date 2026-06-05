@@ -54,6 +54,13 @@ A_TOTAL_SIZE  = A_HEADER_SIZE + A_RING_SIZE * A_CHUNK_SIZE
 AUDIO_COUNT = max(1, min(8, int(CONFIG.get("audio_count") or 1)))
 AUDIO_FIFOS = ["/tmp/recorder_audio_%d.raw" % i for i in range(AUDIO_COUNT)]
 
+# ─── ANC / timecode (ST 2110-40, format identique au receiver MTL : mtl_rx.c) ────
+# Slot = [u32 meta_num][u32 udw_fill] + meta_num × anc_meta_rec(8×u16) + udw octets.
+ANC_HDR  = 64
+ANC_RING = 8
+ANC_SLOT = 8192
+ANC_TOTAL = ANC_HDR + ANC_RING * ANC_SLOT
+
 EMPTY_FRAME = _BLACK_B * (WIDTH * HEIGHT) + _NEUT_B * (2 * UV_W * UV_H)
 SILENCE     = bytes(A_CHUNK_SIZE)
 
@@ -85,6 +92,9 @@ PROFILES = {{
 DEFAULT_PROFILE     = str(CONFIG.get("profile") or "proxy")
 SEGMENT_DURATION    = int(CONFIG.get("segment_duration") or 0)   # seconds, 0 = disabled
 NAME_TEMPLATE       = str(CONFIG.get("name_template") or "rec_%date%_%heure%")
+# Source du timecode enregistré (piste tmcd, écrite par ffmpeg -timecode) :
+#   zero = 00:00:00:00 ; anc = ATC décodé du shm ANC d'entrée ; ptp = heure du jour (horloge PTP).
+TC_SOURCE           = str(CONFIG.get("tc_source") or "zero")
 
 state_lock = threading.Lock()
 # compat : audio_shm (ancienne config mono) → audio_shm_0
@@ -103,6 +113,10 @@ state = {{
     "segment_duration": SEGMENT_DURATION,
     "name_template":    NAME_TEMPLATE,
     "clip_counter":     0,
+    "tc_source":        TC_SOURCE,
+    "anc_shm":          (CONFIG.get("anc_shm") or "").strip(),
+    "_tc0_frames":      0,        # TC de départ de l'enregistrement (frames @FPS)
+    "_tc0_time":        0.0,      # horloge de réf. du TC de départ (pour la continuité segments)
 }}
 rec = {{"proc": None}}
 metrics_lock = threading.Lock()
@@ -169,6 +183,72 @@ def _handle_sigbus(signum, frame):
 signal.signal(signal.SIGBUS, _handle_sigbus)
 
 
+# ─── timecode : décodage ATC depuis un shm ANC + calcul du TC de départ ───────
+def _tc_frames_to_str(total, df=0):
+    """frames @FPS → 'HH:MM:SS:FF' (df → ';' avant les frames). Non-drop."""
+    total = max(0, int(total))
+    f = total % FPS
+    secs = total // FPS
+    return "%02d:%02d:%02d%c%02d" % ((secs // 3600) % 24, (secs // 60) % 60, secs % 60,
+                                     ";" if df else ":", f)
+
+def _read_anc_tc(name):
+    """Lit le dernier slot du shm ANC `name` et décode l'ATC (DID/SDID 0x60). Renvoie
+    (frames @FPS, df) ou None. Miroir EXACT de decode_atc()/_atc_slot (player ↔ mtl_rx.c)."""
+    if not name:
+        return None
+    f = m = None
+    try:
+        path = "/dev/shm/" + name
+        if not os.path.exists(path) or os.path.getsize(path) < ANC_TOTAL:
+            return None
+        f = open(path, "r+b"); m = mmap.mmap(f.fileno(), ANC_TOTAL, prot=mmap.PROT_READ)
+        ci = struct.unpack("Q", m[0:8])[0]
+        if ci == 0:
+            return None
+        base = ANC_HDR + (ci % ANC_RING) * ANC_SLOT
+        meta_num, udw_fill = struct.unpack("<II", m[base:base + 8])
+        if meta_num == 0 or meta_num > 64:
+            return None
+        udw_base = base + 8 + meta_num * 16
+        for mi in range(meta_num):
+            rec = m[base + 8 + mi * 16: base + 8 + mi * 16 + 16]
+            did, sdid, line, hori, udw_size, udw_offset, c, s = struct.unpack("<8H", rec)
+            if did != 0x60 or sdid != 0x60 or udw_size < 16:
+                continue
+            udw = m[udw_base + udw_offset: udw_base + udw_offset + 16]
+            b = [(udw[i * 2] & 0x0f) | ((udw[i * 2 + 1] & 0x0f) << 4) for i in range(8)]
+            frames  = (b[0] & 0x0f) + ((b[0] >> 4) & 0x03) * 10
+            seconds = (b[2] & 0x0f) + ((b[2] >> 4) & 0x07) * 10
+            minutes = (b[4] & 0x0f) + ((b[4] >> 4) & 0x07) * 10
+            hours   = (b[6] & 0x0f) + ((b[6] >> 4) & 0x03) * 10
+            df = (b[0] >> 6) & 0x01
+            return (hours * 3600 + minutes * 60 + seconds) * FPS + frames, df
+        return None
+    except Exception:
+        return None
+    finally:
+        for c in (m, f):
+            try:
+                if c: c.close()
+            except Exception: pass
+
+def _compute_start_tc_frames():
+    """TC de départ (frames @FPS) selon tc_source. Appelé au (re)démarrage d'un enregistrement."""
+    with state_lock:
+        src = state.get("tc_source") or "zero"
+        anc = state.get("anc_shm") or ""
+    if src == "ptp":
+        now = datetime.datetime.now()
+        fr = int(now.microsecond * FPS / 1000000) % FPS
+        return (now.hour * 3600 + now.minute * 60 + now.second) * FPS + fr
+    if src == "anc":
+        got = _read_anc_tc(anc)
+        if got is not None:
+            return got[0]
+    return 0
+
+
 def _open_named(name, size):
     path = "/dev/shm/" + name
     try:
@@ -192,7 +272,7 @@ def _make_filename(tpl, counter, profile_name):
     return name
 
 
-def _build_ffmpeg_cmd(out, profile_name):
+def _build_ffmpeg_cmd(out, profile_name, start_tc=None):
     p = PROFILES.get(profile_name) or PROFILES["proxy"]
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
            "-f", "rawvideo", "-pix_fmt", PIX_FMT,
@@ -215,6 +295,9 @@ def _build_ffmpeg_cmd(out, profile_name):
     cmd += ["-c:a", p["audio_codec"]]
     if p["audio_bitrate"]:
         cmd += ["-b:a", p["audio_bitrate"]]
+    # Piste timecode (tmcd) : ffmpeg écrit le TC de départ ; le conteneur l'incrémente par frame.
+    if start_tc:
+        cmd += ["-timecode", start_tc]
     cmd.append(out)
     return cmd
 
@@ -243,7 +326,22 @@ def _start_record(name_tpl=None, profile_name=None, counter=None):
         except Exception as e:
             print("fifo error %s: %s" % (fifo, e))
 
-    cmd = _build_ffmpeg_cmd(out, prof)
+    # TC de départ du segment : 'ptp' suit l'heure du jour (frais à chaque segment) ; 'zero'/'anc'
+    # ancrent au 1er segment puis continuent (base + frames écoulées) pour un TC continu.
+    with state_lock:
+        src = state.get("tc_source") or "zero"
+        tc0f = int(state.get("_tc0_frames") or 0); tc0t = float(state.get("_tc0_time") or 0.0)
+    if src == "ptp":
+        start_frames = _compute_start_tc_frames()
+    elif tc0t:
+        start_frames = tc0f + int(round((time.time() - tc0t) * FPS))
+    else:
+        start_frames = _compute_start_tc_frames()
+        with state_lock:
+            state["_tc0_frames"] = start_frames; state["_tc0_time"] = time.time()
+    start_tc = _tc_frames_to_str(start_frames)
+
+    cmd = _build_ffmpeg_cmd(out, prof, start_tc=start_tc)
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
     rec["proc"] = p
     with state_lock:
@@ -454,6 +552,8 @@ class ControlHandler(BaseHTTPRequestHandler):
                 "segment_duration": s["segment_duration"],
                 "name_template":    s["name_template"],
                 "clip_counter":     s["clip_counter"],
+                "tc_source":        s.get("tc_source", "zero"),
+                "anc_shm":          s.get("anc_shm", ""),
                 "media_root":       MEDIA_ROOT,
                 "plugin_version":   PLUGIN_VERSION,
             }})
@@ -496,6 +596,8 @@ class ControlHandler(BaseHTTPRequestHandler):
                     if key in state:
                         state[key] = shm
                     state["audio_shm"] = state.get("audio_shm_0", shm)
+                elif essence == "data":
+                    state["anc_shm"] = shm        # source timecode ST 2110-40 (mode tc_source=anc)
                 else:
                     state["video_shm"] = shm
             self._reply(200, {{"ok": True}})
@@ -509,7 +611,10 @@ class ControlHandler(BaseHTTPRequestHandler):
                     state["segment_duration"] = int(body["segment_duration"])
                 if body.get("name_template"):
                     state["name_template"] = str(body["name_template"])
+                if body.get("tc_source") in ("zero", "anc", "ptp"):
+                    state["tc_source"] = body["tc_source"]
                 state["clip_counter"] = 0
+                state["_tc0_time"] = 0.0      # nouvelle prise → ré-ancre le TC de départ
             out = _start_record(counter=1)
             self._reply(200, {{"ok": True, "file": out}})
         elif self.path == "/stop":

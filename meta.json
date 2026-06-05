@@ -1,8 +1,12 @@
 {
-  "version": "0.4.3",
-  "date": "2026-06-04",
+  "version": "0.5.0",
+  "date": "2026-06-05",
   "changes": {
     "Nouveautés": [
+      "Piste timecode (tmcd) avec choix de la source (réglage tc_source) : 'zero' = 00:00:00:00 ; 'anc' = ATC décodé d'un flux ST 2110-40 câblé en entrée (essence data, port ANC) ; 'ptp' = heure du jour (horloge système disciplinée PTP). Le TC est continu entre segments (ré-ancré à chaque nouvelle prise). Décodeur ATC = miroir exact de l'encodeur du player / de mtl_rx.c.",
+      "Exécution sous Docker (chemin compute, image bobi-media ffmpeg). Docker-only — créé via Réglages → Déploiement → Nœuds sur un nœud média ; volume média du nœud bind-monté sur /mnt/media ; cœurs dédiés épinglés (temps réel). Moteur ffmpeg conservé (codecs ProRes/DNxHD/FFV1 robustes)."
+    ],
+    "Nouveautés (0.4.3)": [
       "Pipeline audio MXL en BIG-ENDIAN wire-native (s24be) : le shm audio porte désormais les octets du fil 2110-30 (plus de conversion). Migration ATOMIQUE de toute la chaîne audio (receiver_2110/sender_2110/streamer/recorder/player + VU multiview + sinus avsync) — à redéployer TOUS ENSEMBLE (un conteneur resté en s24le = audio cassé). Codecs FICHIER (recorder pcm_s24le) inchangés ; sortie 2110-30 sender = passthrough BE."
     ],
     "Nouveautés (0.4.2)": [

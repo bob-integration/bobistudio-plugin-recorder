@@ -2,12 +2,14 @@
   "license": "GPL-3.0-or-later",
   "type": "recorder",
   "label": "Recorder",
+  "runtime": "docker",
+  "image": "media",
   "badge": {
     "label": "Recorder",
     "class": "mode-media"
   },
-  "version": "0.4.3",
-  "description": "Enregistre un flux MXL vers un fichier. Profils codec (proxy/mezzanine/archive/ProRes/DNxHD), N flux audio indépendants, segmentation automatique et nommage par template.",
+  "version": "0.5.0",
+  "description": "Enregistre un flux MXL vers un fichier. Profils codec (proxy/mezzanine/archive/ProRes/DNxHD), N flux audio indépendants, piste timecode (0, ST 2110-40, ou horloge PTP), segmentation automatique et nommage par template.",
   "nav": {
     "section": "medias",
     "label": "Medias",
@@ -30,7 +32,9 @@
     "media_root": "/mnt/media",
     "profile": "proxy",
     "segment_duration": 0,
-    "name_template": "rec_%date%_%heure%"
+    "name_template": "rec_%date%_%heure%",
+    "tc_source": "zero",
+    "anc_shm": ""
   },
   "config_schema": [
     {
@@ -43,6 +47,7 @@
     }
   ],
   "media_volume": true,
+  "resources": { "cores": 4, "memory": 2048, "pin": true },
   "wiring": {
     "produces": [],
     "consumes": [
@@ -56,6 +61,12 @@
         "repeat": "audio_count",
         "state_field": "audio_shm_{i}",
         "label": "Audio {i1}"
+      },
+      {
+        "essence": "data",
+        "state_field": "anc_shm",
+        "label": "Timecode (ANC 2110-40)",
+        "optional": true
       }
     ],
     "mode": "hot-wire",

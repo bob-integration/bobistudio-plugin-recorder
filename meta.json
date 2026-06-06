@@ -1,8 +1,11 @@
 {
-  "version": "0.5.0",
-  "date": "2026-06-05",
+  "version": "0.5.1",
+  "date": "2026-06-06",
   "changes": {
     "Nouveautés": [
+      "Sidecar de métadonnées : à la finalisation de chaque enregistrement (stop + segment), écrit un fichier <média>.xml à côté du fichier — container créateur, date, durée, profil, format (résolution/fps/chroma/bit-depth/codec) et timecode (source/présence/départ). Portable avec le média ; consommé par le Gestionnaire de Médias (le projet de création est enrichi côté orchestrateur)."
+    ],
+    "Nouveautés (0.5.0)": [
       "Piste timecode (tmcd) avec choix de la source (réglage tc_source) : 'zero' = 00:00:00:00 ; 'anc' = ATC décodé d'un flux ST 2110-40 câblé en entrée (essence data, port ANC) ; 'ptp' = heure du jour (horloge système disciplinée PTP). Le TC est continu entre segments (ré-ancré à chaque nouvelle prise). Décodeur ATC = miroir exact de l'encodeur du player / de mtl_rx.c.",
       "Exécution sous Docker (chemin compute, image bobi-media ffmpeg). Docker-only — créé via Réglages → Déploiement → Nœuds sur un nœud média ; volume média du nœud bind-monté sur /mnt/media ; cœurs dédiés épinglés (temps réel). Moteur ffmpeg conservé (codecs ProRes/DNxHD/FFV1 robustes)."
     ],

@@ -8,7 +8,7 @@
     "label": "Recorder",
     "class": "mode-media"
   },
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Enregistre un flux MXL vers un fichier. Profils codec (proxy/mezzanine/archive/ProRes/DNxHD), N flux audio indépendants, piste timecode (0, ST 2110-40, ou horloge PTP), segmentation automatique et nommage par template.",
   "nav": {
     "section": "medias",

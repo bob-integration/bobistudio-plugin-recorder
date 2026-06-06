@@ -345,13 +345,43 @@ def _start_record(name_tpl=None, profile_name=None, counter=None):
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
     rec["proc"] = p
     with state_lock:
-        state["recording"] = True
-        state["file"]      = out
-        state["started"]   = time.time()
+        state["recording"]     = True
+        state["file"]          = out
+        state["started"]       = time.time()
+        state["last_start_tc"] = start_tc   # pour le sidecar XML à la finalisation
     with metrics_lock:
         metrics["recording"] = True
     print("recording [%s] -> %s" % (prof, out))
     return out
+
+
+def _write_sidecar(out, prof, started, start_tc, tc_src):
+    """Écrit un sidecar <fichier>.xml portant les métadonnées du média (portable avec le fichier).
+    `project` n'est PAS connu du recorder → l'orchestrateur l'enrichit à l'ingestion."""
+    try:
+        import xml.sax.saxutils as _sx
+        esc = _sx.escape
+        dur = max(0.0, time.time() - float(started or time.time()))
+        p = PROFILES.get(prof) or {{}}
+        created = datetime.datetime.fromtimestamp(float(started or time.time())).isoformat(timespec="seconds")
+        xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<media>\n'
+            '  <file>%s</file>\n'
+            '  <container>%s</container>\n'
+            '  <created_at>%s</created_at>\n'
+            '  <duration>%.1f</duration>\n'
+            '  <profile>%s</profile>\n'
+            '  <format width="%d" height="%d" fps="%d" chroma="%s" bit_depth="%d" codec="%s"/>\n'
+            '  <timecode source="%s" present="true" start="%s"/>\n'
+            '</media>\n'
+            % (esc(os.path.basename(out)), esc(HOSTNAME), esc(created), dur, esc(str(prof)),
+               WIDTH, HEIGHT, FPS, esc(CHROMA), BIT_DEPTH, esc(str(p.get("codec") or "")),
+               esc(str(tc_src or "zero")), esc(str(start_tc or ""))))
+        with open(out + ".xml", "w", encoding="utf-8") as f:
+            f.write(xml)
+    except Exception as e:
+        print("sidecar error: %s" % e)
 
 
 def _stop_record():
@@ -359,6 +389,8 @@ def _stop_record():
     rec["proc"] = None
     with state_lock:
         state["recording"] = False
+        _out = state.get("file"); _prof = state.get("profile")
+        _started = state.get("started"); _stc = state.get("last_start_tc"); _tcs = state.get("tc_source")
     with metrics_lock:
         metrics["recording"] = False
     if p:
@@ -368,6 +400,9 @@ def _stop_record():
         except Exception:
             try: p.kill()
             except Exception: pass
+    # Fichier finalisé → écrit le sidecar de métadonnées à côté.
+    if _out and os.path.isfile(_out):
+        _write_sidecar(_out, _prof, _started, _stc, _tcs)
 
 
 # ─── segmentation thread ──────────────────────────────────────────────────────

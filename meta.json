@@ -1,8 +1,9 @@
 {
-  "version": "0.5.1",
-  "date": "2026-06-06",
+  "version": "0.6.0",
+  "date": "2026-06-07",
   "changes": {
     "Nouveautés": [
+      "Enregistrement FRAME-ACCURATE (genlock) : on écrit désormais 1 trame par trame d'ENTRÉE (verrou 1:1 sur l'index source) au lieu d'un échantillonnage horloge mur (qui pouvait doubler/sauter une trame vs la source). Plancher FPS : si la source stalle plus d'une période, on répète la dernière trame pour tenir la cadence du fichier (timeline continue, pas de trou). Activé par défaut (deploy_defaults.genlock=true) ; off = échantillonnage horloge mur hérité.",
       "Sidecar de métadonnées : à la finalisation de chaque enregistrement (stop + segment), écrit un fichier <média>.xml à côté du fichier — container créateur, date, durée, profil, format (résolution/fps/chroma/bit-depth/codec) et timecode (source/présence/départ). Portable avec le média ; consommé par le Gestionnaire de Médias (le projet de création est enrichi côté orchestrateur)."
     ],
     "Nouveautés (0.5.0)": [

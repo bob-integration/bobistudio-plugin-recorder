@@ -22,6 +22,12 @@ MEDIA_ROOT = CONFIG.get("media_root") or "/mnt/media"
 WIDTH      = int(CONFIG.get("width") or 1280)
 HEIGHT     = int(CONFIG.get("height") or 720)
 FPS        = int(round(float(CONFIG.get("fps") or 25))) or 25
+# Genlock broadcast : enregistrement FRAME-ACCURATE = 1 trame écrite par trame d'ENTRÉE (verrou 1:1
+# sur l'index source) au lieu d'un échantillonnage horloge mur (qui peut doubler/sauter une trame vs
+# la source). Plancher FPS : si l'entrée stalle, on tient la cadence en répétant la dernière trame
+# (timeline fichier continue, pas de trou). off → échantillonnage horloge mur hérité.
+_gl = CONFIG.get("genlock", True)
+GENLOCK = _gl if isinstance(_gl, bool) else str(_gl).strip().lower() in ("1", "true", "yes", "on")
 
 CHROMA  = str(CONFIG.get("chroma") or "422")
 # Profondeur du shm d'ENTRÉE (8/10/12 bits). Le pix_fmt d'encodage de sortie (PROFILES) est
@@ -429,6 +435,7 @@ def segmenter():
 def video_feeder():
     f = m = None; cur = None; last_idx = 0
     interval = 1.0 / FPS; next_t = time.time()
+    wrote_idx = 0; last_write = time.time()    # genlock : verrou 1:1 + plancher FPS
     cnt = 0; start = time.time()
     while True:
         if bus_error.is_set():
@@ -449,31 +456,47 @@ def video_feeder():
             f, m = _open_named(want, V_TOTAL_SIZE); cur = want; last_idx = 0
         elif m is None and want:
             f, m = _open_named(want, V_TOTAL_SIZE)
-        frame = EMPTY_FRAME
+        frame = EMPTY_FRAME; cur_fi = 0
         if m is not None:
             try:
                 fi, ts = struct.unpack("QQ", m[0:16])
                 if fi != 0:
                     slot = fi % V_RING_SIZE
                     off = V_HEADER_SIZE + slot * V_FRAME_SIZE
-                    frame = bytes(m[off:off + V_FRAME_SIZE]); last_idx = fi
+                    frame = bytes(m[off:off + V_FRAME_SIZE]); last_idx = fi; cur_fi = fi
             except Exception:
                 f = m = None; cur = None
         now = time.time()
-        if now >= next_t:
-            if recording and p is not None and p.stdin is not None:
-                try:
-                    p.stdin.write(frame); p.stdin.flush()
-                    cnt += 1
-                    with metrics_lock:
-                        el = time.time() - start
-                        if el > 0: metrics["fps"] = round(cnt / el, 1)
-                except (BrokenPipeError, ValueError):
-                    pass
-            else:
-                cnt = 0; start = time.time()
-            next_t += interval
-            if next_t < now: next_t = now + interval
+
+        def _push():
+            nonlocal cnt
+            try:
+                p.stdin.write(frame); p.stdin.flush()
+                cnt += 1
+                with metrics_lock:
+                    el = time.time() - start
+                    if el > 0: metrics["fps"] = round(cnt / el, 1)
+            except (BrokenPipeError, ValueError):
+                pass
+
+        if not (recording and p is not None and p.stdin is not None):
+            cnt = 0; start = time.time(); next_t = now
+            wrote_idx = cur_fi; last_write = now
+            time.sleep(0.001); continue
+
+        if GENLOCK:
+            # 1 écriture par NOUVELLE trame source (frame-accurate) ; plancher FPS : si l'entrée
+            # stalle plus d'une période, on répète la dernière trame pour tenir la cadence fichier.
+            new = (cur_fi != 0 and cur_fi != wrote_idx)
+            due = (now - last_write) >= interval
+            if new or due:
+                _push(); last_write = now
+                if new: wrote_idx = cur_fi
+        else:
+            if now >= next_t:
+                _push()
+                next_t += interval
+                if next_t < now: next_t = now + interval
         time.sleep(0.001)
 
 

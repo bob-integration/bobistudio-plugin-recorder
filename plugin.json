@@ -6,9 +6,10 @@
   "image": "media",
   "badge": {
     "label": "Recorder",
-    "class": "mode-media"
+    "class": "mode-media",
+    "oklch": "0.78 0.04 230"
   },
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Enregistre un flux MXL vers un fichier. Profils codec (proxy/mezzanine/archive/ProRes/DNxHD), N flux audio indépendants, piste timecode (0, ST 2110-40, ou horloge PTP), segmentation automatique et nommage par template.",
   "nav": {
     "section": "medias",
@@ -16,6 +17,8 @@
     "route": "/medias",
     "order": 20
   },
+  "video_format": false,
+  "adapts_input": true,
   "script_template": "script.py",
   "ui": {
     "control_html": "control.html",
@@ -26,9 +29,6 @@
     "video_shm": "",
     "audio_shm": "",
     "audio_count": 1,
-    "width": 1280,
-    "height": 720,
-    "fps": 25,
     "genlock": true,
     "media_root": "/mnt/media",
     "profile": "proxy",

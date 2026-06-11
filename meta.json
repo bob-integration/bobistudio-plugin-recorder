@@ -1,20 +1,13 @@
 {
-  "version": "0.6.0",
-  "date": "2026-06-07",
+  "version": "0.7.0",
+  "date": "2026-06-08",
   "changes": {
     "Nouveautés": [
+      "Format adaptatif (video_format:false) : WIDTH/HEIGHT/FPS/CHROMA/BIT_DEPTH ne sont plus des constantes de déploiement. Le format est injecté par l'orchestrateur au câblage (POST /input {format:…}) ou déduit de la taille du shm d'entrée (heuristique 16:9 : YUV422 puis YUV420 8 bits). Plus de champs format dans la palette de création. FPS reste configurable (fallback CONFIG) car indéductible de la taille du shm — utilisé pour les timecodes (ATC/PTP/zero)."
+    ],
+    "Nouveautés (0.6.0)": [
       "Enregistrement FRAME-ACCURATE (genlock) : on écrit désormais 1 trame par trame d'ENTRÉE (verrou 1:1 sur l'index source) au lieu d'un échantillonnage horloge mur (qui pouvait doubler/sauter une trame vs la source). Plancher FPS : si la source stalle plus d'une période, on répète la dernière trame pour tenir la cadence du fichier (timeline continue, pas de trou). Activé par défaut (deploy_defaults.genlock=true) ; off = échantillonnage horloge mur hérité.",
       "Sidecar de métadonnées : à la finalisation de chaque enregistrement (stop + segment), écrit un fichier <média>.xml à côté du fichier — container créateur, date, durée, profil, format (résolution/fps/chroma/bit-depth/codec) et timecode (source/présence/départ). Portable avec le média ; consommé par le Gestionnaire de Médias (le projet de création est enrichi côté orchestrateur)."
-    ],
-    "Nouveautés (0.5.0)": [
-      "Piste timecode (tmcd) avec choix de la source (réglage tc_source) : 'zero' = 00:00:00:00 ; 'anc' = ATC décodé d'un flux ST 2110-40 câblé en entrée (essence data, port ANC) ; 'ptp' = heure du jour (horloge système disciplinée PTP). Le TC est continu entre segments (ré-ancré à chaque nouvelle prise). Décodeur ATC = miroir exact de l'encodeur du player / de mtl_rx.c.",
-      "Exécution sous Docker (chemin compute, image bobi-media ffmpeg). Docker-only — créé via Réglages → Déploiement → Nœuds sur un nœud média ; volume média du nœud bind-monté sur /mnt/media ; cœurs dédiés épinglés (temps réel). Moteur ffmpeg conservé (codecs ProRes/DNxHD/FFV1 robustes)."
-    ],
-    "Nouveautés (0.4.3)": [
-      "Pipeline audio MXL en BIG-ENDIAN wire-native (s24be) : le shm audio porte désormais les octets du fil 2110-30 (plus de conversion). Migration ATOMIQUE de toute la chaîne audio (receiver_2110/sender_2110/streamer/recorder/player + VU multiview + sinus avsync) — à redéployer TOUS ENSEMBLE (un conteneur resté en s24le = audio cassé). Codecs FICHIER (recorder pcm_s24le) inchangés ; sortie 2110-30 sender = passthrough BE."
-    ],
-    "Nouveautés (0.4.2)": [
-      "Profondeur de bits du pipeline shm configurable 8/10/12 bits — pilotée par Réglages → MXL « Profondeur du pipeline shm » (force8 par défaut : 8 bits, comportement inchangé ; suivi du format : frames 10/12 bits stockées sur 16 bits, ×2 mémoire)."
     ],
     "Corrections": [],
     "Bugs connus": []

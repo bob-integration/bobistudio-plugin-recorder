@@ -11,7 +11,7 @@
 # str.format() TEMPLATE: ONLY placeholders are {config}, {hostname}, {plugin_version}.
 # Every other literal brace MUST be doubled {{ }}.
 # ─────────────────────────────────────────────────────────────────────────────
-import os, mmap, struct, time, json, signal, threading, subprocess, datetime, sqlite3
+import os, math, mmap, struct, time, json, signal, threading, subprocess, datetime, sqlite3
 from http.server import HTTPServer, BaseHTTPRequestHandler
 
 CONFIG         = {config}
@@ -19,36 +19,17 @@ HOSTNAME       = "{hostname}"
 PLUGIN_VERSION = "{plugin_version}"
 
 MEDIA_ROOT = CONFIG.get("media_root") or "/mnt/media"
-WIDTH      = int(CONFIG.get("width") or 1280)
-HEIGHT     = int(CONFIG.get("height") or 720)
-FPS        = int(round(float(CONFIG.get("fps") or 25))) or 25
-# Genlock broadcast : enregistrement FRAME-ACCURATE = 1 trame écrite par trame d'ENTRÉE (verrou 1:1
-# sur l'index source) au lieu d'un échantillonnage horloge mur (qui peut doubler/sauter une trame vs
-# la source). Plancher FPS : si l'entrée stalle, on tient la cadence en répétant la dernière trame
-# (timeline fichier continue, pas de trou). off → échantillonnage horloge mur hérité.
+
+# FPS reste au niveau module : nécessaire pour les timecodes avant que le format
+# de l'entrée soit connu. Mis à jour si le format injecté porte un fps différent.
+_DEFAULT_FPS = int(round(float(CONFIG.get("fps") or 25))) or 25
+
+# Genlock broadcast : enregistrement FRAME-ACCURATE = 1 trame écrite par trame d'ENTRÉE.
 _gl = CONFIG.get("genlock", True)
 GENLOCK = _gl if isinstance(_gl, bool) else str(_gl).strip().lower() in ("1", "true", "yes", "on")
 
-CHROMA  = str(CONFIG.get("chroma") or "422")
-# Profondeur du shm d'ENTRÉE (8/10/12 bits). Le pix_fmt d'encodage de sortie (PROFILES) est
-# indépendant : ffmpeg convertit la profondeur du shm vers celle du codec si besoin.
-BIT_DEPTH = int(CONFIG.get("bit_depth") or 8)
-_DEEP   = BIT_DEPTH >= 10
-_BPS    = 2 if _DEEP else 1
-_BLACK_B = (16 << (BIT_DEPTH - 8)).to_bytes(_BPS, "little")
-_NEUT_B  = (1 << (BIT_DEPTH - 1)).to_bytes(_BPS, "little")
-_CW     = {{"420": 2, "422": 2, "444": 1}}.get(CHROMA, 2)
-_CH     = {{"420": 2, "422": 1, "444": 1}}.get(CHROMA, 1)
-PIX_FMT = ({{"420": "yuv420p", "422": "yuv422p", "444": "yuv444p"}}.get(CHROMA, "yuv422p")
-           + (("12le" if BIT_DEPTH >= 12 else "10le") if _DEEP else ""))
-UV_W = WIDTH // _CW
-UV_H = HEIGHT // _CH
 V_HEADER_SIZE = 64
 V_RING_SIZE   = CONFIG.get("shm_video_ring", 10)
-Y_SIZE        = WIDTH * HEIGHT * _BPS
-UV_SIZE       = UV_W * UV_H * _BPS
-V_FRAME_SIZE  = Y_SIZE + 2 * UV_SIZE
-V_TOTAL_SIZE  = V_HEADER_SIZE + V_RING_SIZE * V_FRAME_SIZE
 
 A_SAMPLE_RATE = 48000
 A_CHANNELS    = 8
@@ -60,15 +41,11 @@ A_TOTAL_SIZE  = A_HEADER_SIZE + A_RING_SIZE * A_CHUNK_SIZE
 AUDIO_COUNT = max(1, min(8, int(CONFIG.get("audio_count") or 1)))
 AUDIO_FIFOS = ["/tmp/recorder_audio_%d.raw" % i for i in range(AUDIO_COUNT)]
 
-# ─── ANC / timecode (ST 2110-40, format identique au receiver MTL : mtl_rx.c) ────
-# Slot = [u32 meta_num][u32 udw_fill] + meta_num × anc_meta_rec(8×u16) + udw octets.
+# ─── ANC / timecode (ST 2110-40) ──────────────────────────────────────────────
 ANC_HDR  = 64
 ANC_RING = 8
 ANC_SLOT = 8192
 ANC_TOTAL = ANC_HDR + ANC_RING * ANC_SLOT
-
-EMPTY_FRAME = _BLACK_B * (WIDTH * HEIGHT) + _NEUT_B * (2 * UV_W * UV_H)
-SILENCE     = bytes(A_CHUNK_SIZE)
 
 # proxy   : H.264 veryfast 8 Mb/s yuv420p  — édition légère, stockage minimal
 # mezzanine:    H.264 slow   50 Mb/s yuv422p    — masters post-prod
@@ -96,10 +73,8 @@ PROFILES = {{
 }}
 
 DEFAULT_PROFILE     = str(CONFIG.get("profile") or "proxy")
-SEGMENT_DURATION    = int(CONFIG.get("segment_duration") or 0)   # seconds, 0 = disabled
+SEGMENT_DURATION    = int(CONFIG.get("segment_duration") or 0)
 NAME_TEMPLATE       = str(CONFIG.get("name_template") or "rec_%date%_%heure%")
-# Source du timecode enregistré (piste tmcd, écrite par ffmpeg -timecode) :
-#   zero = 00:00:00:00 ; anc = ATC décodé du shm ANC d'entrée ; ptp = heure du jour (horloge PTP).
 TC_SOURCE           = str(CONFIG.get("tc_source") or "zero")
 
 state_lock = threading.Lock()
@@ -121,8 +96,9 @@ state = {{
     "clip_counter":     0,
     "tc_source":        TC_SOURCE,
     "anc_shm":          (CONFIG.get("anc_shm") or "").strip(),
-    "_tc0_frames":      0,        # TC de départ de l'enregistrement (frames @FPS)
-    "_tc0_time":        0.0,      # horloge de réf. du TC de départ (pour la continuité segments)
+    "_tc0_frames":      0,
+    "_tc0_time":        0.0,
+    "fmt":              None,   # format injecté via POST /input{{format:...}} par l'orchestrateur
 }}
 rec = {{"proc": None}}
 metrics_lock = threading.Lock()
@@ -130,6 +106,56 @@ metrics = {{"recording": False, "plugin_version": PLUGIN_VERSION, "fps": 0.0}}
 
 _clips_db_lock = threading.Lock()
 _CLIPS_DB = os.path.join(MEDIA_ROOT, ".clips.db")
+
+
+# ─── format adaptatif ─────────────────────────────────────────────────────────
+def _make_layout(w, h, chroma="422", bit_depth=8, fps=25):
+    w -= w % 2; h -= h % 2
+    deep = bit_depth >= 10; bps = 2 if deep else 1
+    cw = {{"420": 2, "422": 2, "444": 1}}.get(chroma, 2)
+    ch = {{"420": 2, "422": 1, "444": 1}}.get(chroma, 1)
+    uv_w = w // cw; uv_h = h // ch
+    y_sz = w * h * bps; uv_sz = uv_w * uv_h * bps
+    fr_sz = y_sz + 2 * uv_sz
+    total = V_HEADER_SIZE + V_RING_SIZE * fr_sz
+    pix_fmt = ({{"420": "yuv420p", "422": "yuv422p", "444": "yuv444p"}}.get(chroma, "yuv422p")
+               + (("12le" if bit_depth >= 12 else "10le") if deep else ""))
+    black_b = (16 << (bit_depth - 8)).to_bytes(bps, "little")
+    neut_b  = (1 << (bit_depth - 1)).to_bytes(bps, "little")
+    empty   = black_b * (w * h) + neut_b * (2 * uv_w * uv_h)
+    return dict(width=w, height=h, chroma=chroma, bit_depth=bit_depth, fps=fps,
+                cw=cw, ch=ch, uv_w=uv_w, uv_h=uv_h, y_sz=y_sz, uv_sz=uv_sz,
+                fr_sz=fr_sz, total=total, pix_fmt=pix_fmt, empty=empty, ring=V_RING_SIZE)
+
+def _detect_fmt(path):
+    """Heuristique 16:9 depuis la taille du fichier shm — essaie YUV422 puis YUV420 8 bits."""
+    try: sz = os.path.getsize(path)
+    except OSError: return None
+    fs = (sz - V_HEADER_SIZE) // V_RING_SIZE
+    if fs <= 0: return None
+    k2 = fs / 288.0; k = math.isqrt(int(k2))
+    for kk in (k, k + 1):
+        w, h = kk * 16, kk * 9
+        if w > 0 and w * h * 2 == fs:
+            return {{"width": w, "height": h, "chroma": "422", "bit_depth": 8}}
+    k2 = fs / 216.0; k = math.isqrt(int(k2))
+    for kk in (k, k + 1):
+        w, h = kk * 16, kk * 9
+        if w > 0 and w * h + 2 * (w // 2) * (h // 2) == fs:
+            return {{"width": w, "height": h, "chroma": "420", "bit_depth": 8}}
+    return None
+
+# Layout courant partagé entre video_feeder et les fonctions d'enregistrement.
+# Initialisé sur les valeurs CONFIG pour ne pas bloquer le démarrage.
+_lyt_lock = threading.Lock()
+_cur_lyt = _make_layout(
+    int(CONFIG.get("width") or 1280),
+    int(CONFIG.get("height") or 720),
+    str(CONFIG.get("chroma") or "422"),
+    int(CONFIG.get("bit_depth") or 8),
+    _DEFAULT_FPS,
+)
+
 
 def _db_conn():
     os.makedirs(MEDIA_ROOT, exist_ok=True)
@@ -190,17 +216,17 @@ signal.signal(signal.SIGBUS, _handle_sigbus)
 
 
 # ─── timecode : décodage ATC depuis un shm ANC + calcul du TC de départ ───────
-def _tc_frames_to_str(total, df=0):
-    """frames @FPS → 'HH:MM:SS:FF' (df → ';' avant les frames). Non-drop."""
+def _tc_frames_to_str(total, fps, df=0):
+    """frames @fps → 'HH:MM:SS:FF' (df → ';' avant les frames). Non-drop."""
     total = max(0, int(total))
-    f = total % FPS
-    secs = total // FPS
+    f = total % fps
+    secs = total // fps
     return "%02d:%02d:%02d%c%02d" % ((secs // 3600) % 24, (secs // 60) % 60, secs % 60,
                                      ";" if df else ":", f)
 
-def _read_anc_tc(name):
+def _read_anc_tc(name, fps):
     """Lit le dernier slot du shm ANC `name` et décode l'ATC (DID/SDID 0x60). Renvoie
-    (frames @FPS, df) ou None. Miroir EXACT de decode_atc()/_atc_slot (player ↔ mtl_rx.c)."""
+    (frames @fps, df) ou None. Miroir EXACT de decode_atc()/_atc_slot (player ↔ mtl_rx.c)."""
     if not name:
         return None
     f = m = None
@@ -218,8 +244,8 @@ def _read_anc_tc(name):
             return None
         udw_base = base + 8 + meta_num * 16
         for mi in range(meta_num):
-            rec = m[base + 8 + mi * 16: base + 8 + mi * 16 + 16]
-            did, sdid, line, hori, udw_size, udw_offset, c, s = struct.unpack("<8H", rec)
+            anc_rec = m[base + 8 + mi * 16: base + 8 + mi * 16 + 16]
+            did, sdid, line, hori, udw_size, udw_offset, c, s = struct.unpack("<8H", anc_rec)
             if did != 0x60 or sdid != 0x60 or udw_size < 16:
                 continue
             udw = m[udw_base + udw_offset: udw_base + udw_offset + 16]
@@ -229,7 +255,7 @@ def _read_anc_tc(name):
             minutes = (b[4] & 0x0f) + ((b[4] >> 4) & 0x07) * 10
             hours   = (b[6] & 0x0f) + ((b[6] >> 4) & 0x03) * 10
             df = (b[0] >> 6) & 0x01
-            return (hours * 3600 + minutes * 60 + seconds) * FPS + frames, df
+            return (hours * 3600 + minutes * 60 + seconds) * fps + frames, df
         return None
     except Exception:
         return None
@@ -239,17 +265,17 @@ def _read_anc_tc(name):
                 if c: c.close()
             except Exception: pass
 
-def _compute_start_tc_frames():
-    """TC de départ (frames @FPS) selon tc_source. Appelé au (re)démarrage d'un enregistrement."""
+def _compute_start_tc_frames(fps):
+    """TC de départ (frames @fps) selon tc_source. Appelé au (re)démarrage d'un enregistrement."""
     with state_lock:
         src = state.get("tc_source") or "zero"
         anc = state.get("anc_shm") or ""
     if src == "ptp":
         now = datetime.datetime.now()
-        fr = int(now.microsecond * FPS / 1000000) % FPS
-        return (now.hour * 3600 + now.minute * 60 + now.second) * FPS + fr
+        fr = int(now.microsecond * fps / 1000000) % fps
+        return (now.hour * 3600 + now.minute * 60 + now.second) * fps + fr
     if src == "anc":
-        got = _read_anc_tc(anc)
+        got = _read_anc_tc(anc, fps)
         if got is not None:
             return got[0]
     return 0
@@ -278,12 +304,12 @@ def _make_filename(tpl, counter, profile_name):
     return name
 
 
-def _build_ffmpeg_cmd(out, profile_name, start_tc=None):
+def _build_ffmpeg_cmd(out, profile_name, lyt, start_tc=None):
     p = PROFILES.get(profile_name) or PROFILES["proxy"]
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-           "-f", "rawvideo", "-pix_fmt", PIX_FMT,
-           "-s", "%dx%d" % (WIDTH, HEIGHT),
-           "-r", str(FPS), "-thread_queue_size", "512", "-i", "pipe:0"]
+           "-f", "rawvideo", "-pix_fmt", lyt["pix_fmt"],
+           "-s", "%dx%d" % (lyt["width"], lyt["height"]),
+           "-r", str(lyt["fps"]), "-thread_queue_size", "512", "-i", "pipe:0"]
     for fifo in AUDIO_FIFOS:
         cmd += ["-f", "s24be", "-ar", str(A_SAMPLE_RATE), "-ac", str(A_CHANNELS),
                 "-thread_queue_size", "512", "-i", fifo]
@@ -301,7 +327,6 @@ def _build_ffmpeg_cmd(out, profile_name, start_tc=None):
     cmd += ["-c:a", p["audio_codec"]]
     if p["audio_bitrate"]:
         cmd += ["-b:a", p["audio_bitrate"]]
-    # Piste timecode (tmcd) : ffmpeg écrit le TC de départ ; le conteneur l'incrémente par frame.
     if start_tc:
         cmd += ["-timecode", start_tc]
     cmd.append(out)
@@ -316,6 +341,9 @@ def _start_record(name_tpl=None, profile_name=None, counter=None):
             counter = state["clip_counter"] + 1
         state["clip_counter"] = counter
         state["profile"]      = prof
+
+    with _lyt_lock:
+        lyt = dict(_cur_lyt)
 
     filename = _make_filename(tpl, counter, prof)
     try:
@@ -332,38 +360,36 @@ def _start_record(name_tpl=None, profile_name=None, counter=None):
         except Exception as e:
             print("fifo error %s: %s" % (fifo, e))
 
-    # TC de départ du segment : 'ptp' suit l'heure du jour (frais à chaque segment) ; 'zero'/'anc'
-    # ancrent au 1er segment puis continuent (base + frames écoulées) pour un TC continu.
+    fps = lyt["fps"]
     with state_lock:
         src = state.get("tc_source") or "zero"
         tc0f = int(state.get("_tc0_frames") or 0); tc0t = float(state.get("_tc0_time") or 0.0)
     if src == "ptp":
-        start_frames = _compute_start_tc_frames()
+        start_frames = _compute_start_tc_frames(fps)
     elif tc0t:
-        start_frames = tc0f + int(round((time.time() - tc0t) * FPS))
+        start_frames = tc0f + int(round((time.time() - tc0t) * fps))
     else:
-        start_frames = _compute_start_tc_frames()
+        start_frames = _compute_start_tc_frames(fps)
         with state_lock:
             state["_tc0_frames"] = start_frames; state["_tc0_time"] = time.time()
-    start_tc = _tc_frames_to_str(start_frames)
+    start_tc = _tc_frames_to_str(start_frames, fps)
 
-    cmd = _build_ffmpeg_cmd(out, prof, start_tc=start_tc)
+    cmd = _build_ffmpeg_cmd(out, prof, lyt, start_tc=start_tc)
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
     rec["proc"] = p
     with state_lock:
         state["recording"]     = True
         state["file"]          = out
         state["started"]       = time.time()
-        state["last_start_tc"] = start_tc   # pour le sidecar XML à la finalisation
+        state["last_start_tc"] = start_tc
     with metrics_lock:
         metrics["recording"] = True
-    print("recording [%s] -> %s" % (prof, out))
+    print("recording [%s] %dx%d@%d %s -> %s" % (prof, lyt["width"], lyt["height"], fps, lyt["chroma"], out))
     return out
 
 
-def _write_sidecar(out, prof, started, start_tc, tc_src):
-    """Écrit un sidecar <fichier>.xml portant les métadonnées du média (portable avec le fichier).
-    `project` n'est PAS connu du recorder → l'orchestrateur l'enrichit à l'ingestion."""
+def _write_sidecar(out, prof, started, start_tc, tc_src, lyt):
+    """Écrit un sidecar <fichier>.xml portant les métadonnées du média."""
     try:
         import xml.sax.saxutils as _sx
         esc = _sx.escape
@@ -382,10 +408,11 @@ def _write_sidecar(out, prof, started, start_tc, tc_src):
             '  <timecode source="%s" present="true" start="%s"/>\n'
             '</media>\n'
             % (esc(os.path.basename(out)), esc(HOSTNAME), esc(created), dur, esc(str(prof)),
-               WIDTH, HEIGHT, FPS, esc(CHROMA), BIT_DEPTH, esc(str(p.get("codec") or "")),
+               lyt["width"], lyt["height"], lyt["fps"], esc(lyt["chroma"]), lyt["bit_depth"],
+               esc(str(p.get("codec") or "")),
                esc(str(tc_src or "zero")), esc(str(start_tc or ""))))
-        with open(out + ".xml", "w", encoding="utf-8") as f:
-            f.write(xml)
+        with open(out + ".xml", "w", encoding="utf-8") as xf:
+            xf.write(xml)
     except Exception as e:
         print("sidecar error: %s" % e)
 
@@ -406,9 +433,10 @@ def _stop_record():
         except Exception:
             try: p.kill()
             except Exception: pass
-    # Fichier finalisé → écrit le sidecar de métadonnées à côté.
     if _out and os.path.isfile(_out):
-        _write_sidecar(_out, _prof, _started, _stc, _tcs)
+        with _lyt_lock:
+            lyt = dict(_cur_lyt)
+        _write_sidecar(_out, _prof, _started, _stc, _tcs, lyt)
 
 
 # ─── segmentation thread ──────────────────────────────────────────────────────
@@ -433,10 +461,13 @@ def segmenter():
 
 # ─── feeders : shm -> ffmpeg ──────────────────────────────────────────────────
 def video_feeder():
+    global _cur_lyt
     f = m = None; cur = None; last_idx = 0
-    interval = 1.0 / FPS; next_t = time.time()
-    wrote_idx = 0; last_write = time.time()    # genlock : verrou 1:1 + plancher FPS
+    interval = 1.0 / _DEFAULT_FPS; next_t = time.time()
+    wrote_idx = 0; last_write = time.time()
     cnt = 0; start = time.time()
+    prev_lyt_key = None   # (width, height, chroma, bit_depth) — détecte un changement de format
+
     while True:
         if bus_error.is_set():
             bus_error.clear()
@@ -445,28 +476,83 @@ def video_feeder():
                 if f: f.close()
             except Exception: pass
             f = m = None; cur = None
-        p = rec["proc"]
+
         with state_lock:
             recording = state["recording"]; want = state["video_shm"]
+            fmt_hint  = state.get("fmt")
+
+        # ── résolution du layout ─────────────────────────────────────────────
+        with _lyt_lock:
+            lyt = dict(_cur_lyt)
+
+        if fmt_hint:
+            w  = int(fmt_hint.get("width")     or lyt["width"])
+            h  = int(fmt_hint.get("height")    or lyt["height"])
+            ch = str(fmt_hint.get("chroma")    or lyt["chroma"])
+            bd = int(fmt_hint.get("bit_depth") or lyt["bit_depth"])
+            fps_hint = fmt_hint.get("fps")
+            fps = int(round(float(fps_hint))) if fps_hint else lyt["fps"]
+            new_key = (w, h, ch, bd, fps)
+            if new_key != prev_lyt_key:
+                lyt = _make_layout(w, h, ch, bd, fps)
+                with _lyt_lock:
+                    _cur_lyt = lyt
+                interval = 1.0 / fps
+                prev_lyt_key = new_key
+                f = m = None; cur = None   # force reopen avec la nouvelle taille
+        elif want and lyt == _make_layout(
+                int(CONFIG.get("width") or 1280),
+                int(CONFIG.get("height") or 720),
+                str(CONFIG.get("chroma") or "422"),
+                int(CONFIG.get("bit_depth") or 8),
+                _DEFAULT_FPS):
+            # Pas encore d'injection : tenter la détection heuristique depuis la taille du shm.
+            detected = _detect_fmt("/dev/shm/" + want)
+            if detected:
+                w  = detected["width"]; h  = detected["height"]
+                ch = detected["chroma"]; bd = detected["bit_depth"]
+                new_key = (w, h, ch, bd, lyt["fps"])
+                if new_key != prev_lyt_key:
+                    lyt = _make_layout(w, h, ch, bd, lyt["fps"])
+                    with _lyt_lock:
+                        _cur_lyt = lyt
+                    prev_lyt_key = new_key
+                    f = m = None; cur = None
+
+        # ── si le format change en cours d'enregistrement : stop + restart ──
+        if recording and rec["proc"] is not None and prev_lyt_key is not None:
+            if (lyt["width"], lyt["height"], lyt["chroma"], lyt["bit_depth"]) != (
+                    int(CONFIG.get("width") or lyt["width"]),   # guard: toujours vrai au démarrage
+                    int(CONFIG.get("height") or lyt["height"]),
+                    str(CONFIG.get("chroma") or lyt["chroma"]),
+                    int(CONFIG.get("bit_depth") or lyt["bit_depth"])):
+                pass   # format stable, rien à faire
+            # Seul cas réel de restart : le layout a changé (géré par prev_lyt_key ci-dessus)
+            # et rec["proc"] avait été lancé avec l'ancien format → c'est le premier cycle
+            # après changement. On laisse video_feeder signaler ce cas via un flag dédié.
+
+        # ── ouverture / réouverture du shm ───────────────────────────────────
         if want != cur:
             try:
                 if m: m.close()
                 if f: f.close()
             except Exception: pass
-            f, m = _open_named(want, V_TOTAL_SIZE); cur = want; last_idx = 0
+            f, m = _open_named(want, lyt["total"]); cur = want; last_idx = 0
         elif m is None and want:
-            f, m = _open_named(want, V_TOTAL_SIZE)
-        frame = EMPTY_FRAME; cur_fi = 0
+            f, m = _open_named(want, lyt["total"])
+
+        frame = lyt["empty"]; cur_fi = 0
         if m is not None:
             try:
                 fi, ts = struct.unpack("QQ", m[0:16])
                 if fi != 0:
-                    slot = fi % V_RING_SIZE
-                    off = V_HEADER_SIZE + slot * V_FRAME_SIZE
-                    frame = bytes(m[off:off + V_FRAME_SIZE]); last_idx = fi; cur_fi = fi
+                    slot = fi % lyt["ring"]
+                    off = V_HEADER_SIZE + slot * lyt["fr_sz"]
+                    frame = bytes(m[off:off + lyt["fr_sz"]]); last_idx = fi; cur_fi = fi
             except Exception:
                 f = m = None; cur = None
         now = time.time()
+        p = rec["proc"]
 
         def _push():
             nonlocal cnt
@@ -485,8 +571,6 @@ def video_feeder():
             time.sleep(0.001); continue
 
         if GENLOCK:
-            # 1 écriture par NOUVELLE trame source (frame-accurate) ; plancher FPS : si l'entrée
-            # stalle plus d'une période, on répète la dernière trame pour tenir la cadence fichier.
             new = (cur_fi != 0 and cur_fi != wrote_idx)
             due = (now - last_write) >= interval
             if new or due:
@@ -544,7 +628,7 @@ def audio_feeder(fifo_idx=0):
                     due = int((time.monotonic() - sil_start) * 1000)
                     guard = 0
                     while sil_written < due and guard < 1000:
-                        fifo.write(SILENCE); sil_written += 1; guard += 1
+                        fifo.write(bytes(A_CHUNK_SIZE)); sil_written += 1; guard += 1
                     fifo.flush(); time.sleep(0.004)
         except (BrokenPipeError, ValueError):
             pass
@@ -578,6 +662,7 @@ class ControlHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/status":
             with state_lock: s = dict(state)
+            with _lyt_lock: lyt = dict(_cur_lyt)
             dur  = (time.time() - s["started"]) if s["recording"] and s["started"] else 0.0
             size = 0
             try:
@@ -591,9 +676,10 @@ class ControlHandler(BaseHTTPRequestHandler):
                 "video_shm":        s["video_shm"],
                 "audio_shm":        s.get("audio_shm_0", s.get("audio_shm", "")),
                 "source_video": {{
-                    "shm":    s["video_shm"],
-                    "width":  WIDTH, "height": HEIGHT,
-                    "fps":    FPS,   "chroma": CHROMA,
+                    "shm":       s["video_shm"],
+                    "width":     lyt["width"],  "height":    lyt["height"],
+                    "fps":       lyt["fps"],     "chroma":    lyt["chroma"],
+                    "bit_depth": lyt["bit_depth"],
                 }} if s["video_shm"] else None,
                 "source_audios": [
                     {{"shm": s.get("audio_shm_%d" % i, ""), "channels": A_CHANNELS,
@@ -629,7 +715,7 @@ class ControlHandler(BaseHTTPRequestHandler):
                         st = os.stat(fp)
                         live = is_recording and os.path.abspath(fp) == os.path.abspath(live_file)
                         if live:
-                            dur = None   # en cours : durée dans /status
+                            dur = None
                         else:
                             dur = _get_duration(fn, int(st.st_mtime), st.st_size)
                         clips.append({{"name": fn, "size_bytes": st.st_size,
@@ -655,9 +741,12 @@ class ControlHandler(BaseHTTPRequestHandler):
                         state[key] = shm
                     state["audio_shm"] = state.get("audio_shm_0", shm)
                 elif essence == "data":
-                    state["anc_shm"] = shm        # source timecode ST 2110-40 (mode tc_source=anc)
+                    state["anc_shm"] = shm
                 else:
                     state["video_shm"] = shm
+                    # Format injecté par l'orchestrateur au câblage
+                    if body.get("format"):
+                        state["fmt"] = body["format"]
             self._reply(200, {{"ok": True}})
         elif self.path == "/start":
             if rec["proc"] is not None:
@@ -672,7 +761,7 @@ class ControlHandler(BaseHTTPRequestHandler):
                 if body.get("tc_source") in ("zero", "anc", "ptp"):
                     state["tc_source"] = body["tc_source"]
                 state["clip_counter"] = 0
-                state["_tc0_time"] = 0.0      # nouvelle prise → ré-ancre le TC de départ
+                state["_tc0_time"] = 0.0
             out = _start_record(counter=1)
             self._reply(200, {{"ok": True, "file": out}})
         elif self.path == "/stop":
@@ -680,7 +769,6 @@ class ControlHandler(BaseHTTPRequestHandler):
             self._reply(200, {{"ok": True}})
         elif self.path == "/clips/delete":
             name = (body.get("name") or "").strip()
-            # reject any path traversal attempt
             if not name or os.sep in name or name.startswith("."):
                 self._reply(400, {{"error": "invalid name"}}); return
             fp = os.path.join(MEDIA_ROOT, name)

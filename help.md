@@ -34,5 +34,5 @@ La section bibliothèque liste les clips enregistrés avec durée, taille et dat
 
 ## Notes
 
-- Le container doit être associé à un projet pour accéder au bon dossier de stockage
-- Les credentials filebrowser (stockage) sont persistés dans la config — ils survivent au redémarrage du container
+- Le conteneur doit être associé à un projet pour accéder au bon dossier de stockage
+- Les credentials filebrowser (stockage) sont persistés dans la config — ils survivent au redémarrage du conteneur

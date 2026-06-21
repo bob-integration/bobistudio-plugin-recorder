@@ -1,7 +1,10 @@
 {
-  "version": "0.7.0",
-  "date": "2026-06-08",
+  "version": "0.8.0",
+  "date": "2026-06-21",
   "changes": {
+    "Nouveautés (0.8.0)": [
+      "Migration MXL (Phase 1) : entrée VIDÉO via bobimxl.Reader (get_latest → ffmpeg stdin ; format LU DU flow_def, fin de _detect_fmt/fmt_hint pour le décodage). AUDIO + ANC (timecode) inchangés (legacy mmap, différés Phase 2). Requiert bobi-media >= 0.2."
+    ],
     "Nouveautés": [
       "Format adaptatif (video_format:false) : WIDTH/HEIGHT/FPS/CHROMA/BIT_DEPTH ne sont plus des constantes de déploiement. Le format est injecté par l'orchestrateur au câblage (POST /input {format:…}) ou déduit de la taille du shm d'entrée (heuristique 16:9 : YUV422 puis YUV420 8 bits). Plus de champs format dans la palette de création. FPS reste configurable (fallback CONFIG) car indéductible de la taille du shm — utilisé pour les timecodes (ATC/PTP/zero)."
     ],

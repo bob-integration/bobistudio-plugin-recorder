@@ -13,6 +13,9 @@
 # ─────────────────────────────────────────────────────────────────────────────
 import os, math, mmap, struct, time, json, signal, threading, subprocess, datetime, sqlite3
 from http.server import HTTPServer, BaseHTTPRequestHandler
+import bobimxl   # migration MXL Phase 1 : entrée VIDÉO via Reader (audio + ANC = legacy, Phase 2)
+
+_mxl_inst = bobimxl.Instance()   # domaine MXL ($MXL_DOMAIN ou /dev/shm/mxl)
 
 CONFIG         = {config}
 HOSTNAME       = "{hostname}"
@@ -462,95 +465,58 @@ def segmenter():
 # ─── feeders : shm -> ffmpeg ──────────────────────────────────────────────────
 def video_feeder():
     global _cur_lyt
-    f = m = None; cur = None; last_idx = 0
+    reader = None; cur = None; last_idx = 0
     interval = 1.0 / _DEFAULT_FPS; next_t = time.time()
     wrote_idx = 0; last_write = time.time()
     cnt = 0; start = time.time()
-    prev_lyt_key = None   # (width, height, chroma, bit_depth) — détecte un changement de format
+    prev_lyt_key = None   # (width, height, chroma, bit_depth, fps) — détecte un changement de format
 
     while True:
         if bus_error.is_set():
             bus_error.clear()
-            try:
-                if m: m.close()
-                if f: f.close()
+            try: reader and reader.close()
             except Exception: pass
-            f = m = None; cur = None
+            reader = None; cur = None
 
         with state_lock:
             recording = state["recording"]; want = state["video_shm"]
-            fmt_hint  = state.get("fmt")
 
-        # ── résolution du layout ─────────────────────────────────────────────
         with _lyt_lock:
             lyt = dict(_cur_lyt)
 
-        if fmt_hint:
-            w  = int(fmt_hint.get("width")     or lyt["width"])
-            h  = int(fmt_hint.get("height")    or lyt["height"])
-            ch = str(fmt_hint.get("chroma")    or lyt["chroma"])
-            bd = int(fmt_hint.get("bit_depth") or lyt["bit_depth"])
-            fps_hint = fmt_hint.get("fps")
-            fps = int(round(float(fps_hint))) if fps_hint else lyt["fps"]
-            new_key = (w, h, ch, bd, fps)
-            if new_key != prev_lyt_key:
-                lyt = _make_layout(w, h, ch, bd, fps)
-                with _lyt_lock:
-                    _cur_lyt = lyt
-                interval = 1.0 / fps
-                prev_lyt_key = new_key
-                f = m = None; cur = None   # force reopen avec la nouvelle taille
-        elif want and lyt == _make_layout(
-                int(CONFIG.get("width") or 1280),
-                int(CONFIG.get("height") or 720),
-                str(CONFIG.get("chroma") or "422"),
-                int(CONFIG.get("bit_depth") or 8),
-                _DEFAULT_FPS):
-            # Pas encore d'injection : tenter la détection heuristique depuis la taille du shm.
-            detected = _detect_fmt("/dev/shm/" + want)
-            if detected:
-                w  = detected["width"]; h  = detected["height"]
-                ch = detected["chroma"]; bd = detected["bit_depth"]
-                new_key = (w, h, ch, bd, lyt["fps"])
+        # ── (ré)ouverture du flux MXL d'entrée ───────────────────────────────
+        if want != cur:
+            try: reader and reader.close()
+            except Exception: pass
+            reader = None; cur = want; last_idx = 0
+        if want and reader is None:
+            try: reader = bobimxl.Reader(_mxl_inst, want)
+            except Exception: reader = None
+
+        # ── format LU DU flow_def (source de vérité côté donnée) ─────────────
+        if reader is not None:
+            _f = reader.format()
+            if _f:
+                _fps = max(1, round(_f["fps_num"] / _f["fps_den"]))
+                new_key = (_f["width"], _f["height"], _f["chroma"], _f["bit_depth"], _fps)
                 if new_key != prev_lyt_key:
-                    lyt = _make_layout(w, h, ch, bd, lyt["fps"])
+                    lyt = _make_layout(_f["width"], _f["height"], _f["chroma"], _f["bit_depth"], _fps)
                     with _lyt_lock:
                         _cur_lyt = lyt
+                    interval = 1.0 / _fps
                     prev_lyt_key = new_key
-                    f = m = None; cur = None
 
-        # ── si le format change en cours d'enregistrement : stop + restart ──
-        if recording and rec["proc"] is not None and prev_lyt_key is not None:
-            if (lyt["width"], lyt["height"], lyt["chroma"], lyt["bit_depth"]) != (
-                    int(CONFIG.get("width") or lyt["width"]),   # guard: toujours vrai au démarrage
-                    int(CONFIG.get("height") or lyt["height"]),
-                    str(CONFIG.get("chroma") or lyt["chroma"]),
-                    int(CONFIG.get("bit_depth") or lyt["bit_depth"])):
-                pass   # format stable, rien à faire
-            # Seul cas réel de restart : le layout a changé (géré par prev_lyt_key ci-dessus)
-            # et rec["proc"] avait été lancé avec l'ancien format → c'est le premier cycle
-            # après changement. On laisse video_feeder signaler ce cas via un flag dédié.
-
-        # ── ouverture / réouverture du shm ───────────────────────────────────
-        if want != cur:
-            try:
-                if m: m.close()
-                if f: f.close()
-            except Exception: pass
-            f, m = _open_named(want, lyt["total"]); cur = want; last_idx = 0
-        elif m is None and want:
-            f, m = _open_named(want, lyt["total"])
-
+        # ── lecture de la trame ──────────────────────────────────────────────
         frame = lyt["empty"]; cur_fi = 0
-        if m is not None:
+        if reader is not None:
             try:
-                fi, ts = struct.unpack("QQ", m[0:16])
-                if fi != 0:
-                    slot = fi % lyt["ring"]
-                    off = V_HEADER_SIZE + slot * lyt["fr_sz"]
-                    frame = bytes(m[off:off + lyt["fr_sz"]]); last_idx = fi; cur_fi = fi
+                got = reader.get_latest()
+                if got is not None and len(got[2]) == lyt["fr_sz"]:
+                    frame = bytes(got[2]); last_idx = got[0]; cur_fi = got[0]
             except Exception:
-                f = m = None; cur = None
+                try: reader.close()
+                except Exception: pass
+                reader = None; cur = None
         now = time.time()
         p = rec["proc"]
 

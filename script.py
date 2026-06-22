@@ -11,9 +11,9 @@
 # str.format() TEMPLATE: ONLY placeholders are {config}, {hostname}, {plugin_version}.
 # Every other literal brace MUST be doubled {{ }}.
 # ─────────────────────────────────────────────────────────────────────────────
-import os, math, mmap, struct, time, json, signal, threading, subprocess, datetime, sqlite3
+import os, math, struct, time, json, signal, threading, subprocess, datetime, sqlite3
 from http.server import HTTPServer, BaseHTTPRequestHandler
-import bobimxl   # migration MXL Phase 1 : entrée VIDÉO via Reader (audio + ANC = legacy, Phase 2)
+import bobimxl   # migration MXL : vidéo (Reader) + audio (AudioReader) + ANC (data Reader) — Phases 1/3
 
 _mxl_inst = bobimxl.Instance()   # domaine MXL ($MXL_DOMAIN ou /dev/shm/mxl)
 
@@ -284,17 +284,6 @@ def _compute_start_tc_frames(fps):
         if got is not None:
             return got[0]
     return 0
-
-
-def _open_named(name, size):
-    path = "/dev/shm/" + name
-    try:
-        if not name or not os.path.exists(path) or os.path.getsize(path) < size:
-            return None, None
-        f = open(path, "r+b")
-        return f, mmap.mmap(f.fileno(), size)
-    except Exception:
-        return None, None
 
 
 def _make_filename(tpl, counter, profile_name):

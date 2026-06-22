@@ -1,7 +1,10 @@
 {
-  "version": "0.8.0",
-  "date": "2026-06-21",
+  "version": "0.9.0",
+  "date": "2026-06-22",
   "changes": {
+    "Bascule audio + ANC MXL (0.9.0)": [
+      "Migration MXL Phase 3 : entrée audio = flux MXL float32 (AudioReader gapless → ffmpeg -f f32le) ; lecture du timecode ANC depuis le flux DATA MXL (video/smpte291) au lieu du ring shm. REBUILD IMAGE REQUIS."
+    ],
     "Nouveautés (0.8.0)": [
       "Migration MXL (Phase 1) : entrée VIDÉO via bobimxl.Reader (get_latest → ffmpeg stdin ; format LU DU flow_def, fin de _detect_fmt/fmt_hint pour le décodage). AUDIO + ANC (timecode) inchangés (legacy mmap, différés Phase 2). Requiert bobi-media >= 0.2."
     ],

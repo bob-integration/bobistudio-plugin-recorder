@@ -38,7 +38,9 @@ A_SAMPLE_RATE = 48000
 A_CHANNELS    = 8
 A_HEADER_SIZE = 64
 A_RING_SIZE   = CONFIG.get("shm_audio_ring", 100)
-A_CHUNK_SIZE  = (A_SAMPLE_RATE // 1000) * A_CHANNELS * 3
+# Migration MXL Phase 3 : audio = flux MXL float32 (bobimxl.AudioReader) → ffmpeg -f f32le.
+A_BLOCK       = A_SAMPLE_RATE // 1000               # 48 samples = 1 ms (lecture gapless)
+A_CHUNK_SIZE  = A_BLOCK * A_CHANNELS * 4            # 1 ms float32 8ch (silence/dimensionnement)
 A_TOTAL_SIZE  = A_HEADER_SIZE + A_RING_SIZE * A_CHUNK_SIZE
 
 AUDIO_COUNT = max(1, min(8, int(CONFIG.get("audio_count") or 1)))
@@ -228,31 +230,32 @@ def _tc_frames_to_str(total, fps, df=0):
                                      ";" if df else ":", f)
 
 def _read_anc_tc(name, fps):
-    """Lit le dernier slot du shm ANC `name` et décode l'ATC (DID/SDID 0x60). Renvoie
-    (frames @fps, df) ou None. Miroir EXACT de decode_atc()/_atc_slot (player ↔ mtl_rx.c)."""
+    """Lit le dernier grain du FLUX ANC MXL `name` (data, video/smpte291) et décode l'ATC
+    (DID/SDID 0x60). Renvoie (frames @fps, df) ou None. Le grain = UNE payload ANC à l'offset 0
+    ([u32 meta_num][u32 udw_fill][meta×16][udw]) — miroir EXACT de _atc_slot (player ↔ mtl_rx.c).
+    Appelé ponctuellement (début d'enreg.) → Reader ouvert/fermé à la volée. Migration MXL Phase 3."""
     if not name:
         return None
-    f = m = None
+    rd = None
     try:
-        path = "/dev/shm/" + name
-        if not os.path.exists(path) or os.path.getsize(path) < ANC_TOTAL:
+        rd = bobimxl.Reader(_mxl_inst, name)   # flux ANC data MXL (lève si absent)
+        got = rd.get_latest()
+        if got is None:
             return None
-        f = open(path, "r+b"); m = mmap.mmap(f.fileno(), ANC_TOTAL, prot=mmap.PROT_READ)
-        ci = struct.unpack("Q", m[0:8])[0]
-        if ci == 0:
-            return None
-        base = ANC_HDR + (ci % ANC_RING) * ANC_SLOT
-        meta_num, udw_fill = struct.unpack("<II", m[base:base + 8])
+        v = bytes(got[2])
+        meta_num, udw_fill = struct.unpack_from("<II", v, 0)
         if meta_num == 0 or meta_num > 64:
             return None
-        udw_base = base + 8 + meta_num * 16
+        udw_base = 8 + meta_num * 16
         for mi in range(meta_num):
-            anc_rec = m[base + 8 + mi * 16: base + 8 + mi * 16 + 16]
-            did, sdid, line, hori, udw_size, udw_offset, c, s = struct.unpack("<8H", anc_rec)
+            did, sdid, line, hori, udw_size, udw_offset, c, s = struct.unpack_from(
+                "<8H", v, 8 + mi * 16)
             if did != 0x60 or sdid != 0x60 or udw_size < 16:
                 continue
-            udw = m[udw_base + udw_offset: udw_base + udw_offset + 16]
-            b = [(udw[i * 2] & 0x0f) | ((udw[i * 2 + 1] & 0x0f) << 4) for i in range(8)]
+            w = udw_base + udw_offset
+            if w + 16 > len(v):
+                return None
+            b = [(v[w + i * 2] & 0x0f) | ((v[w + i * 2 + 1] & 0x0f) << 4) for i in range(8)]
             frames  = (b[0] & 0x0f) + ((b[0] >> 4) & 0x03) * 10
             seconds = (b[2] & 0x0f) + ((b[2] >> 4) & 0x07) * 10
             minutes = (b[4] & 0x0f) + ((b[4] >> 4) & 0x07) * 10
@@ -263,9 +266,8 @@ def _read_anc_tc(name, fps):
     except Exception:
         return None
     finally:
-        for c in (m, f):
-            try:
-                if c: c.close()
+        if rd is not None:
+            try: rd.close()
             except Exception: pass
 
 def _compute_start_tc_frames(fps):
@@ -314,7 +316,7 @@ def _build_ffmpeg_cmd(out, profile_name, lyt, start_tc=None):
            "-s", "%dx%d" % (lyt["width"], lyt["height"]),
            "-r", str(lyt["fps"]), "-thread_queue_size", "512", "-i", "pipe:0"]
     for fifo in AUDIO_FIFOS:
-        cmd += ["-f", "s24be", "-ar", str(A_SAMPLE_RATE), "-ac", str(A_CHANNELS),
+        cmd += ["-f", "f32le", "-ar", str(A_SAMPLE_RATE), "-ac", str(A_CHANNELS),
                 "-thread_queue_size", "512", "-i", fifo]
     cmd += ["-c:v", p["codec"]]
     if p["preset"]:
@@ -563,7 +565,9 @@ def audio_feeder(fifo_idx=0):
             fifo = open(fifo_path, "wb")
         except Exception:
             time.sleep(0.2); continue
-        af = shm = None; last_index = 0; last_try = 0.0
+        # Entrée audio = FLUX MXL float32 (bobimxl.AudioReader), lu GAPLESS (cf. streamer) : suivi de
+        # position `pos` par blocs de 1 ms, resync sur head au décrochage, SILENCE cadencé sinon.
+        ar = None; pos = None; last_try = 0.0
         sil_start = time.monotonic(); sil_written = 0
         try:
             while True:
@@ -571,24 +575,38 @@ def audio_feeder(fifo_idx=0):
                     recording = state["recording"]; want = state.get(shm_key, "")
                 if not recording or rec["proc"] is None:
                     break
-                if shm is None and (time.monotonic() - last_try) > 1.0:
+                if (ar is None or ar.name != want) and (time.monotonic() - last_try) > 1.0:
                     last_try = time.monotonic()
-                    af, shm = _open_named(want, A_TOTAL_SIZE); last_index = 0
-                if shm is not None:
+                    if ar is not None:
+                        try: ar.close()
+                        except Exception: pass
+                    try: ar = bobimxl.AudioReader(_mxl_inst, want) if want else None
+                    except Exception: ar = None
+                    pos = None
+                wrote_real = False
+                if ar is not None:
                     try:
-                        ci, _ = struct.unpack("QQ", shm[0:16])
+                        head = ar.head_index()
                     except Exception:
-                        shm = None; continue
-                    if ci > last_index:
-                        n = ci - last_index
-                        if n > A_RING_SIZE: n = 1
-                        buf = bytearray()
-                        for j in range(ci - n + 1, ci + 1):
-                            off = A_HEADER_SIZE + (j % A_RING_SIZE) * A_CHUNK_SIZE
-                            buf += memoryview(shm)[off:off + A_CHUNK_SIZE]
-                        last_index = ci
-                        fifo.write(buf); fifo.flush()
-                        sil_start = time.monotonic(); sil_written = 0
+                        try: ar.close()
+                        except Exception: pass
+                        ar = None; head = bobimxl.MXL_UNDEFINED_INDEX
+                    if ar is not None and head != bobimxl.MXL_UNDEFINED_INDEX:
+                        if pos is None:
+                            pos = head
+                        guard = 0
+                        while pos <= head and guard < 512:
+                            r = ar.read_from(pos, A_BLOCK)
+                            if r is None:
+                                if pos < head:
+                                    pos = head; continue
+                                break
+                            fifo.write(r.tobytes())   # (n,8) float32 contigu = f32le entrelacé
+                            pos += A_BLOCK; wrote_real = True; guard += 1
+                        if wrote_real:
+                            fifo.flush()
+                            sil_start = time.monotonic(); sil_written = 0
+                if wrote_real:
                     time.sleep(0.0005)
                 else:
                     due = int((time.monotonic() - sil_start) * 1000)
@@ -599,7 +617,7 @@ def audio_feeder(fifo_idx=0):
         except (BrokenPipeError, ValueError):
             pass
         finally:
-            for c in (fifo, shm, af):
+            for c in (fifo, ar):
                 try:
                     if c: c.close()
                 except Exception: pass

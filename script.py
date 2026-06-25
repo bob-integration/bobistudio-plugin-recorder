@@ -13,6 +13,7 @@
 # ─────────────────────────────────────────────────────────────────────────────
 import os, math, struct, time, json, signal, threading, subprocess, datetime, sqlite3
 from http.server import HTTPServer, BaseHTTPRequestHandler
+import numpy as np
 import bobimxl   # migration MXL : vidéo (Reader) + audio (AudioReader) + ANC (data Reader) — Phases 1/3
 
 _mxl_inst = bobimxl.Instance()   # domaine MXL ($MXL_DOMAIN ou /dev/shm/mxl)
@@ -114,23 +115,55 @@ _CLIPS_DB = os.path.join(MEDIA_ROOT, ".clips.db")
 
 
 # ─── format adaptatif ─────────────────────────────────────────────────────────
-def _make_layout(w, h, chroma="422", bit_depth=8, fps=25):
+def _make_layout(w, h, chroma="422", bit_depth=8, fps=25,
+                 interlace_mode="progressive", field_order="", frame_fps=None):
+    # ENTRELACÉ NATIF (modèle SDK MXL) : un GRAIN = 1 CHAMP (½ hauteur), cadence champ.
+    # `h`/`fps` reçus de reader.format() sont les dims/cadence de GRAIN (= champ si entrelacé).
+    # On enregistre TEL QUEL (« record as-is ») : on entrelace les 2 grains-champs dans une
+    # TRAME fichier (top→lignes paires, bottom→impaires) — AUCUN désentrelacement (zéro perte).
+    interlaced = str(interlace_mode).startswith("interlaced")
     w -= w % 2; h -= h % 2
     deep = bit_depth >= 10; bps = 2 if deep else 1
     cw = {{"420": 2, "422": 2, "444": 1}}.get(chroma, 2)
     ch = {{"420": 2, "422": 1, "444": 1}}.get(chroma, 1)
     uv_w = w // cw; uv_h = h // ch
     y_sz = w * h * bps; uv_sz = uv_w * uv_h * bps
-    fr_sz = y_sz + 2 * uv_sz
+    fr_sz = y_sz + 2 * uv_sz                       # taille d'un GRAIN (= champ si entrelacé)
+    # plans du grain (champ) : (taille_octets, octets_par_ligne) pour l'entrelacement ligne à ligne
+    planes = [(y_sz, w * bps), (uv_sz, uv_w * bps), (uv_sz, uv_w * bps)]
+    # dims/cadence de TRAME (= ce que ffmpeg encode dans le fichier)
+    frame_h  = h * 2 if interlaced else h
+    frame_sz = fr_sz * 2 if interlaced else fr_sz
+    f_fps    = int(round(frame_fps)) if (interlaced and frame_fps) else fps
     total = V_HEADER_SIZE + V_RING_SIZE * fr_sz
     pix_fmt = ({{"420": "yuv420p", "422": "yuv422p", "444": "yuv444p"}}.get(chroma, "yuv422p")
                + (("12le" if bit_depth >= 12 else "10le") if deep else ""))
     black_b = (16 << (bit_depth - 8)).to_bytes(bps, "little")
     neut_b  = (1 << (bit_depth - 1)).to_bytes(bps, "little")
-    empty   = black_b * (w * h) + neut_b * (2 * uv_w * uv_h)
-    return dict(width=w, height=h, chroma=chroma, bit_depth=bit_depth, fps=fps,
-                cw=cw, ch=ch, uv_w=uv_w, uv_h=uv_h, y_sz=y_sz, uv_sz=uv_sz,
-                fr_sz=fr_sz, total=total, pix_fmt=pix_fmt, empty=empty, ring=V_RING_SIZE)
+    empty   = black_b * (w * frame_h) + neut_b * (2 * uv_w * (frame_h // ch))
+    return dict(width=w, height=h, chroma=chroma, bit_depth=bit_depth, fps=fps, bps=bps,
+                cw=cw, ch=ch, uv_w=uv_w, uv_h=uv_h, y_sz=y_sz, uv_sz=uv_sz, planes=planes,
+                fr_sz=fr_sz, frame_sz=frame_sz, total=total, pix_fmt=pix_fmt, empty=empty,
+                ring=V_RING_SIZE, interlaced=interlaced, field_order=(field_order or "tff"),
+                frame_height=frame_h, frame_fps=f_fps)
+
+
+def _weave_fields(first_b, second_b, lyt):
+    """Entrelace 2 grains-champs en une TRAME fichier (record as-is, sans désentrelacement).
+    `first_b` = grain d'index PAIR (1er champ) ; `second_b` = index impair (2e champ).
+    field_order=tff → 1er champ = lignes paires ; bff → 1er champ = lignes impaires."""
+    bff = lyt["field_order"] == "bff"
+    out = bytearray(); off = 0
+    for (psz, rb) in lyt["planes"]:
+        a = np.frombuffer(first_b,  dtype=np.uint8, count=psz, offset=off).reshape(-1, rb)
+        b = np.frombuffer(second_b, dtype=np.uint8, count=psz, offset=off).reshape(-1, rb)
+        fr = np.empty((a.shape[0] * 2, rb), dtype=np.uint8)
+        if bff:
+            fr[1::2] = a; fr[0::2] = b
+        else:
+            fr[0::2] = a; fr[1::2] = b
+        out += fr.tobytes(); off += psz
+    return bytes(out)
 
 def _detect_fmt(path):
     """Heuristique 16:9 depuis la taille du fichier shm — essaie YUV422 puis YUV420 8 bits."""
@@ -300,10 +333,13 @@ def _make_filename(tpl, counter, profile_name):
 
 def _build_ffmpeg_cmd(out, profile_name, lyt, start_tc=None):
     p = PROFILES.get(profile_name) or PROFILES["proxy"]
+    il = lyt.get("interlaced")
+    in_h = lyt["frame_height"] if il else lyt["height"]
+    in_r = lyt["frame_fps"]    if il else lyt["fps"]
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
            "-f", "rawvideo", "-pix_fmt", lyt["pix_fmt"],
-           "-s", "%dx%d" % (lyt["width"], lyt["height"]),
-           "-r", str(lyt["fps"]), "-thread_queue_size", "512", "-i", "pipe:0"]
+           "-s", "%dx%d" % (lyt["width"], in_h),
+           "-r", str(in_r), "-thread_queue_size", "512", "-i", "pipe:0"]
     for fifo in AUDIO_FIFOS:
         cmd += ["-f", "f32le", "-ar", str(A_SAMPLE_RATE), "-ac", str(A_CHANNELS),
                 "-thread_queue_size", "512", "-i", fifo]
@@ -313,6 +349,11 @@ def _build_ffmpeg_cmd(out, profile_name, lyt, start_tc=None):
     if p["bitrate"]:
         cmd += ["-b:v", p["bitrate"]]
     cmd += ["-pix_fmt", p["pix_fmt"]]
+    if il:
+        # encode ENTRELACÉ (record as-is) : marque l'interlace + DCT/ME entrelacés + ordre de champ
+        cmd += ["-flags", "+ilme+ildct",
+                "-top", "0" if lyt["field_order"] == "bff" else "1",
+                "-field_order", "bb" if lyt["field_order"] == "bff" else "tt"]
     if p.get("extra_args"):
         cmd += p["extra_args"]
     cmd += ["-map", "0:v"]
@@ -354,7 +395,7 @@ def _start_record(name_tpl=None, profile_name=None, counter=None):
         except Exception as e:
             print("fifo error %s: %s" % (fifo, e))
 
-    fps = lyt["fps"]
+    fps = lyt["frame_fps"]   # timecode = cadence TRAME (25 en entrelacé, pas la cadence champ 50)
     with state_lock:
         src = state.get("tc_source") or "zero"
         tc0f = int(state.get("_tc0_frames") or 0); tc0t = float(state.get("_tc0_time") or 0.0)
@@ -378,7 +419,8 @@ def _start_record(name_tpl=None, profile_name=None, counter=None):
         state["last_start_tc"] = start_tc
     with metrics_lock:
         metrics["recording"] = True
-    print("recording [%s] %dx%d@%d %s -> %s" % (prof, lyt["width"], lyt["height"], fps, lyt["chroma"], out))
+    print("recording [%s] %dx%d@%d%s %s -> %s" % (prof, lyt["width"], lyt["frame_height"],
+          lyt["frame_fps"], "i" if lyt["interlaced"] else "p", lyt["chroma"], out))
     return out
 
 
@@ -398,11 +440,13 @@ def _write_sidecar(out, prof, started, start_tc, tc_src, lyt):
             '  <created_at>%s</created_at>\n'
             '  <duration>%.1f</duration>\n'
             '  <profile>%s</profile>\n'
-            '  <format width="%d" height="%d" fps="%d" chroma="%s" bit_depth="%d" codec="%s"/>\n'
+            '  <format width="%d" height="%d" fps="%d" scan="%s" chroma="%s" bit_depth="%d" codec="%s"/>\n'
             '  <timecode source="%s" present="true" start="%s"/>\n'
             '</media>\n'
             % (esc(os.path.basename(out)), esc(HOSTNAME), esc(created), dur, esc(str(prof)),
-               lyt["width"], lyt["height"], lyt["fps"], esc(lyt["chroma"]), lyt["bit_depth"],
+               lyt["width"], lyt["frame_height"], lyt["frame_fps"],
+               ("interlaced_" + lyt["field_order"]) if lyt["interlaced"] else "progressive",
+               esc(lyt["chroma"]), lyt["bit_depth"],
                esc(str(p.get("codec") or "")),
                esc(str(tc_src or "zero")), esc(str(start_tc or ""))))
         with open(out + ".xml", "w", encoding="utf-8") as xf:
@@ -488,13 +532,19 @@ def video_feeder():
         if reader is not None:
             _f = reader.format()
             if _f:
-                _fps = max(1, round(_f["fps_num"] / _f["fps_den"]))
-                new_key = (_f["width"], _f["height"], _f["chroma"], _f["bit_depth"], _fps)
+                _fps = max(1, round(_f["fps_num"] / _f["fps_den"]))   # cadence de GRAIN (champ)
+                _im = _f.get("interlace_mode", "progressive")
+                _ffps = round((_f.get("frame_fps_num") or _f["fps_num"]) /
+                              (_f.get("frame_fps_den") or _f["fps_den"]))
+                new_key = (_f["width"], _f["height"], _f["chroma"], _f["bit_depth"], _fps, _im)
                 if new_key != prev_lyt_key:
-                    lyt = _make_layout(_f["width"], _f["height"], _f["chroma"], _f["bit_depth"], _fps)
+                    lyt = _make_layout(_f["width"], _f["height"], _f["chroma"], _f["bit_depth"], _fps,
+                                       interlace_mode=_im, field_order=_f.get("field_order", ""),
+                                       frame_fps=_ffps)
                     with _lyt_lock:
                         _cur_lyt = lyt
-                    interval = 1.0 / _fps
+                    # pacing à la cadence TRAME en entrelacé (1 trame fichier = 2 grains-champs)
+                    interval = 1.0 / (lyt["frame_fps"] if lyt["interlaced"] else _fps)
                     prev_lyt_key = new_key
 
         # ── lecture de la trame ──────────────────────────────────────────────
@@ -503,7 +553,18 @@ def video_feeder():
             try:
                 got = reader.get_latest()
                 if got is not None and len(got[2]) == lyt["fr_sz"]:
-                    frame = bytes(got[2]); last_idx = got[0]; cur_fi = got[0]
+                    if lyt["interlaced"]:
+                        # record as-is : apparier les 2 grains-champs de la DERNIÈRE trame complète
+                        # (index pair = 1er champ). fi = (L-1)//2 garantit les 2 champs écrits.
+                        L = got[0]; fi = (L - 1) // 2
+                        if fi >= 0:
+                            g0 = reader.get(2 * fi); g1 = reader.get(2 * fi + 1)
+                            if (g0 is not None and g1 is not None
+                                    and len(g0[2]) == lyt["fr_sz"] and len(g1[2]) == lyt["fr_sz"]):
+                                frame = _weave_fields(bytes(g0[2]), bytes(g1[2]), lyt)
+                                last_idx = L; cur_fi = fi
+                    else:
+                        frame = bytes(got[2]); last_idx = got[0]; cur_fi = got[0]
             except Exception:
                 try: reader.close()
                 except Exception: pass
@@ -650,9 +711,10 @@ class ControlHandler(BaseHTTPRequestHandler):
                 "audio_shm":        s.get("audio_shm_0", s.get("audio_shm", "")),
                 "source_video": {{
                     "shm":       s["video_shm"],
-                    "width":     lyt["width"],  "height":    lyt["height"],
-                    "fps":       lyt["fps"],     "chroma":    lyt["chroma"],
+                    "width":     lyt["width"],  "height":    lyt["frame_height"],
+                    "fps":       lyt["frame_fps"],     "chroma":    lyt["chroma"],
                     "bit_depth": lyt["bit_depth"],
+                    "scan":      ("interlaced_" + lyt["field_order"]) if lyt["interlaced"] else "progressive",
                 }} if s["video_shm"] else None,
                 "source_audios": [
                     {{"shm": s.get("audio_shm_%d" % i, ""), "channels": A_CHANNELS,

@@ -1,7 +1,10 @@
 {
-  "version": "0.9.1",
-  "date": "2026-06-22",
+  "version": "0.10.0",
+  "date": "2026-06-25",
   "changes": {
+    "Entrelacé NATIF « 1 grain = 1 champ » — record as-is (0.10.0)": [
+      "Migration au modèle entrelacé natif MXL : sur un flux entrelacé (reader.format().interlace_mode = interlaced_tff|bff), chaque grain est un CHAMP (½ hauteur, cadence champ). Le recorder enregistre TEL QUEL (record as-is, ZÉRO désentrelacement) : il apparie les 2 grains-champs de la dernière trame complète (index pair = 1er champ) et les entrelace ligne à ligne (top→lignes paires, bottom→impaires en tff ; inversé en bff) en une TRAME fichier, puis encode en marquant l'interlace (-flags +ilme+ildct, -top/-field_order selon l'ordre de champ), aux dims/cadence de TRAME. Le progressif est inchangé. Sidecar XML + statut :8082 portent désormais `scan`."
+    ],
     "Ménage (0.9.1)": [
       "Ménage : retrait du helper shm/mmap legacy `_open_named` (sans appelant depuis la migration audio MXL) + import mmap inutile. Aucun changement de comportement."
     ],

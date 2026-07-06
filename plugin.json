@@ -86,5 +86,28 @@
       "/clips",
       "/clips/delete"
     ]
-  }
+  },
+  "actions": [
+    {
+      "id": "start",
+      "label": "Démarrer l'enregistrement",
+      "endpoint": "/start",
+      "params": []
+    },
+    {
+      "id": "stop",
+      "label": "Arrêter l'enregistrement",
+      "endpoint": "/stop",
+      "params": []
+    }
+  ],
+  "state": [
+    {
+      "id": "recording",
+      "label": "Enregistrement en cours",
+      "endpoint": "/status",
+      "path": "recording",
+      "type": "bool"
+    }
+  ]
 }

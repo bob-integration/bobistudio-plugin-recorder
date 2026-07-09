@@ -92,13 +92,15 @@
       "id": "start",
       "label": "Démarrer l'enregistrement",
       "endpoint": "/start",
-      "params": []
+      "params": [],
+      "feedback": {"state": "recording", "value": true}
     },
     {
       "id": "stop",
       "label": "Arrêter l'enregistrement",
       "endpoint": "/stop",
-      "params": []
+      "params": [],
+      "feedback": {"state": "recording", "value": false}
     }
   ],
   "state": [

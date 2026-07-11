@@ -1,7 +1,10 @@
 {
-  "version": "0.10.0",
-  "date": "2026-06-25",
+  "version": "0.11.0",
+  "date": "2026-07-11",
   "changes": {
+    "Mode tranche MXL (0.11.0)": [
+      "MODE TRANCHE (slice_mode, chantier latence sous-trame) : CONSOMMATEUR — sur une source progressive tranchée, la vidéo SUIT le grain de TÊTE par tranches (get_slice, pattern pyramide) et assemble les bandes dans un tampon de trame au fil de l'arrivée ; la trame COMPLÈTE est livrée au muxer exactement comme avant (gain = plus d'attente du commit final ni de copie, quelques ms). Budget 1,5×période, repli grain complet précédent, watchdog stale 0,5 s avec GC entre close/reopen. AUCUN changement de format de fichier ni de timestamps. Défaut OFF = octet-identique."
+    ],
     "Entrelacé NATIF « 1 grain = 1 champ » — record as-is (0.10.0)": [
       "Migration au modèle entrelacé natif MXL : sur un flux entrelacé (reader.format().interlace_mode = interlaced_tff|bff), chaque grain est un CHAMP (½ hauteur, cadence champ). Le recorder enregistre TEL QUEL (record as-is, ZÉRO désentrelacement) : il apparie les 2 grains-champs de la dernière trame complète (index pair = 1er champ) et les entrelace ligne à ligne (top→lignes paires, bottom→impaires en tff ; inversé en bff) en une TRAME fichier, puis encode en marquant l'interlace (-flags +ilme+ildct, -top/-field_order selon l'ordre de champ), aux dims/cadence de TRAME. Le progressif est inchangé. Sidecar XML + statut :8082 portent désormais `scan`."
     ],

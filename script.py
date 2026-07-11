@@ -32,6 +32,38 @@ _DEFAULT_FPS = int(round(float(CONFIG.get("fps") or 25))) or 25
 _gl = CONFIG.get("genlock", True)
 GENLOCK = _gl if isinstance(_gl, bool) else str(_gl).strip().lower() in ("1", "true", "yes", "on")
 
+# ── MODE TRANCHE (chantier latence sous-trame, cf. patch mxl-planar-slices) ─────────────────
+# slice_mode=true → CONSOMMATEUR progressif : la vidéo SUIT le grain de TÊTE par tranches
+# (get_slice, réveil à chaque commit partiel — pattern pyramide _slice_src) et copie les
+# bandes dans un tampon de trame AU FIL de l'arrivée ; la trame COMPLÈTE est livrée au muxer
+# exactement comme aujourd'hui (l'écriture fichier reste par trame entière — le gain est de
+# ne plus payer l'attente du commit final + la copie, quelques ms). Budget 1,5×période,
+# repli grain complet précédent, watchdog stale avec GC close→reopen. ENTRELACÉ →
+# chemin historique (appariement de champs whole-frame). AUCUN changement de format de
+# fichier ni de timestamps. slice_mode absent/False → chemin historique octet-identique.
+_slm = CONFIG.get("slice_mode", False)
+SLICE_MODE  = _slm if isinstance(_slm, bool) else str(_slm).strip().lower() in ("1", "true", "yes", "on")
+SLICE_LINES = max(1, int(CONFIG.get("slice_lines") or 36))   # réservé (granularité côté producteur)
+
+# Watchdog Reader périmé (suivi de tête) : source qui n'avance plus depuis ce délai alors que
+# le flux existe = shm probablement RECRÉÉ sous le même nom → rouvrir le Reader (cf. pyramide).
+_STALE_REOPEN_NS = 500_000_000
+
+def _copy_band(dst, src, a, b, lyt):
+    """MODE TRANCHE — copie IDENTITÉ des lignes image [a, b) sur les 3 plans (Y|Cb|Cr) du
+    payload planar, en OCTETS plats (pattern delay _copy_band). `b` est aligné chroma par
+    l'appelant (sr -= sr % ch). Renvoie b (cumul de lignes copiées)."""
+    if b <= a:
+        return a
+    yr = lyt["width"] * lyt["bps"]
+    dst[a * yr:b * yr] = src[a * yr:b * yr]
+    ca = a // lyt["ch"]; cb = b // lyt["ch"]
+    if cb > ca:
+        ur = lyt["uv_w"] * lyt["bps"]; o1 = lyt["y_sz"]; o2 = lyt["y_sz"] + lyt["uv_sz"]
+        dst[o1 + ca * ur:o1 + cb * ur] = src[o1 + ca * ur:o1 + cb * ur]
+        dst[o2 + ca * ur:o2 + cb * ur] = src[o2 + ca * ur:o2 + cb * ur]
+    return b
+
 V_HEADER_SIZE = 64
 V_RING_SIZE   = CONFIG.get("shm_video_ring", 10)
 
@@ -108,7 +140,8 @@ state = {{
 }}
 rec = {{"proc": None}}
 metrics_lock = threading.Lock()
-metrics = {{"recording": False, "plugin_version": PLUGIN_VERSION, "fps": 0.0}}
+metrics = {{"recording": False, "plugin_version": PLUGIN_VERSION, "fps": 0.0,
+            "slice_mode": False}}   # vrai dès qu'une source TRANCHÉE est effectivement suivie
 
 _clips_db_lock = threading.Lock()
 _CLIPS_DB = os.path.join(MEDIA_ROOT, ".clips.db")
@@ -505,6 +538,10 @@ def video_feeder():
     wrote_idx = 0; last_write = time.time()
     cnt = 0; start = time.time()
     prev_lyt_key = None   # (width, height, chroma, bit_depth, fps) — détecte un changement de format
+    # MODE TRANCHE : tampon de trame persistant (assemblage par bandes) + suivi du grain de tête.
+    sl_buf = None; sl_view = None   # bytearray fr_sz + vue numpy ÉCRIVABLE dessus
+    sl_last = -1                    # dernier grain de tête ASSEMBLÉ (complet ou replié)
+    last_fresh_ns = time.time_ns()  # dernier grain frais (watchdog stale du suivi de tête)
 
     while True:
         if bus_error.is_set():
@@ -524,6 +561,7 @@ def video_feeder():
             try: reader and reader.close()
             except Exception: pass
             reader = None; cur = want; last_idx = 0
+            sl_last = -1; last_fresh_ns = time.time_ns()
         if want and reader is None:
             try: reader = bobimxl.Reader(_mxl_inst, want)
             except Exception: reader = None
@@ -549,7 +587,81 @@ def video_feeder():
 
         # ── lecture de la trame ──────────────────────────────────────────────
         frame = lyt["empty"]; cur_fi = 0
-        if reader is not None:
+        if reader is not None and SLICE_MODE and not lyt["interlaced"]:
+            # ─── MODE TRANCHE : SUIVRE le grain de TÊTE par tranches (pattern pyramide) ───
+            # Les bandes sont copiées dans sl_buf au fil de leur arrivée ; à la fin le tampon
+            # porte une trame COMPLÈTE, livrée au muxer comme aujourd'hui (aucun changement
+            # de format ni de timestamps — le pacing/push en aval est inchangé).
+            if sl_buf is None or len(sl_buf) != lyt["fr_sz"]:
+                sl_buf = bytearray(lyt["empty"][:lyt["fr_sz"]])
+                sl_view = np.frombuffer(sl_buf, dtype=np.uint8)   # vue écrivable (bytearray)
+                sl_last = -1
+            try:
+                h = reader.head_index()
+                if h != bobimxl.MXL_UNDEFINED_INDEX and h > 0:
+                    if h < sl_last:            # producteur recréé (index reparti en arrière)
+                        sl_last = -1
+                    if h != sl_last:
+                        # 1ʳᵉ tranche du grain de tête ; pas encore là ou flux sans le patch
+                        # slices → repli get_latest (grain complet, boucle dégénérée).
+                        got = reader.get_slice(h, 1, timeout_ns=2_000_000)
+                        if got is None:
+                            got = reader.get_latest()
+                        if (got is not None and got[0] != sl_last
+                                and got[2].size >= lyt["fr_sz"]):
+                            gidx, gi_s, sview = got   # vue ZÉRO-COPIE (jamais lue au-delà du valide)
+                            total = max(1, int(gi_s.totalSlices or 1))
+                            islh  = max(1, lyt["height"] // total)   # lignes source par tranche
+                            valid = max(1, int(gi_s.validSlices or 1))
+                            if total > 1:
+                                with metrics_lock: metrics["slice_mode"] = True
+                            # Budget d'attente TOTAL ≈ 1,5 période : une source en retard ne
+                            # bloque jamais le pacing au-delà d'une demi-trame après le nominal.
+                            deadl = time.monotonic_ns() + int(1.5e9 * interval)
+                            written = 0
+                            for j in range(1, total + 1):
+                                if j > valid:
+                                    left = deadl - time.monotonic_ns()
+                                    g = (reader.get_slice(gidx, j, timeout_ns=max(1, left))
+                                         if left > 0 else None)
+                                    if g is not None:
+                                        valid = max(j, int(g[1].validSlices or j))
+                                    else:
+                                        # Budget épuisé / producteur en retard → REPLI : compléter
+                                        # depuis le grain COMPLET précédent (léger tearing d'UNE
+                                        # image) ; sinon le bas du tampon garde la trame précédente.
+                                        gp = (reader.get(gidx - 1, timeout_ns=2_000_000)
+                                              if gidx > 0 else None)
+                                        if gp is not None and gp[2].size >= lyt["fr_sz"]:
+                                            written = _copy_band(sl_view, gp[2], written,
+                                                                 lyt["height"], lyt)
+                                        break
+                                # Tranche source j dispo : lignes [0, sr) valides sur les 3 plans
+                                # → copie IDENTITÉ du delta, bornée au multiple de lignes chroma.
+                                sr = min(lyt["height"], j * islh); sr -= sr % lyt["ch"]
+                                written = _copy_band(sl_view, sview, written, sr, lyt)
+                            sl_last = gidx; last_idx = gidx
+                            last_fresh_ns = time.time_ns()
+                    elif (time.time_ns() - last_fresh_ns) > _STALE_REOPEN_NS:
+                        # Watchdog : source figée trop longtemps → rouvrir le Reader (shm recréé
+                        # sous le même nom). GC ENTRE close et reopen (parade générique du piège
+                        # des générations, motif pyramide) : sans GC le flux périmé reste
+                        # résolvable par nom et le reopen retombe sur L'ORPHELIN → gel permanent.
+                        try: reader.close()
+                        except Exception: pass
+                        try: _mxl_inst.garbage_collect()
+                        except Exception: pass
+                        try: reader = bobimxl.Reader(_mxl_inst, want)
+                        except Exception: reader = None; cur = None
+                        last_fresh_ns = time.time_ns()
+            except Exception:
+                try: reader and reader.close()
+                except Exception: pass
+                reader = None; cur = None
+            if sl_last > 0:
+                # trame assemblée courante (le pacing en aval répète la dernière trame si figé)
+                frame = sl_buf; cur_fi = sl_last
+        elif reader is not None:
             try:
                 got = reader.get_latest()
                 if got is not None and len(got[2]) == lyt["fr_sz"]:

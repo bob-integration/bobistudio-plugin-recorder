@@ -28,6 +28,18 @@ Découper l'enregistrement en fichiers de durée fixe : 10 min, 30 min, 1h, ou d
 
 Template avec variables : `%date%` (YYYYMMDD), `%heure%` (HHMMSS), `%n%` (compteur). Exemple : `tournage_%date%_%heure%` → `tournage_20260531_141500.mp4`.
 
+## Timecode
+
+Source du timecode enregistré (`tc_source`) : **zéro** (compteur depuis le début du fichier), **ANC** (timecode lu dans le flux ancillaire câblé, ex. celui d'un player) ou **PTP** (heure du jour de l'horloge de référence).
+
+## Entrelacé
+
+Un flux entrelacé (1080i…) est enregistré **tel quel**, sans désentrelacement : les champs sont ré-entrelacés en trames fichier et le fichier est marqué entrelacé (ordre de champ conservé). Le progressif est inchangé.
+
+## Mode tranche (latence réduite)
+
+Sur une source publiée en mode tranche MXL, le recorder peut suivre l'image **au fil de l'arrivée des bandes** au lieu d'attendre l'image complète (paramètre `slice_mode` au déploiement, désactivé par défaut). Le fichier produit est strictement identique (mêmes images, mêmes timestamps) — seul le moment de la capture interne s'améliore de quelques millisecondes.
+
 ## Bibliothèque
 
 La section bibliothèque liste les clips enregistrés avec durée, taille et date. Le clip en cours d'enregistrement est marqué **live**.

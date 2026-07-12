@@ -297,9 +297,12 @@ def _tc_frames_to_str(total, fps, df=0):
 
 def _read_anc_tc(name, fps):
     """Lit le dernier grain du FLUX ANC MXL `name` (data, video/smpte291) et décode l'ATC
-    (DID/SDID 0x60). Renvoie (frames @fps, df) ou None. Le grain = UNE payload ANC à l'offset 0
-    ([u32 meta_num][u32 udw_fill][meta×16][udw]) — miroir EXACT de _atc_slot (player ↔ mtl_rx.c).
-    Appelé ponctuellement (début d'enreg.) → Reader ouvert/fermé à la volée. Migration MXL Phase 3."""
+    (DID/SDID 0x60). Renvoie (frames @fps, df) ou None. Appelé ponctuellement (début d'enreg.)
+    → Reader ouvert/fermé à la volée.
+
+    Le codage du grain est celui ANNONCÉ par le producteur (`bobi_anc_format` du flowDef) :
+    RFC 8331 (normatif, interopérable) ou l'ancien format maison. `bobimxl.anc_unpack` aiguille
+    → un producteur pas encore migré reste lisible (flotte MIXTE)."""
     if not name:
         return None
     rd = None
@@ -308,27 +311,12 @@ def _read_anc_tc(name, fps):
         got = rd.get_latest()
         if got is None:
             return None
-        v = bytes(got[2])
-        meta_num, udw_fill = struct.unpack_from("<II", v, 0)
-        if meta_num == 0 or meta_num > 64:
+        fd = _mxl_inst.flow_def(name)          # → codage annoncé par le producteur
+        tc = bobimxl.anc_atc_decode(bobimxl.anc_unpack(bytes(got[2]), fd))
+        if tc is None:
             return None
-        udw_base = 8 + meta_num * 16
-        for mi in range(meta_num):
-            did, sdid, line, hori, udw_size, udw_offset, c, s = struct.unpack_from(
-                "<8H", v, 8 + mi * 16)
-            if did != 0x60 or sdid != 0x60 or udw_size < 16:
-                continue
-            w = udw_base + udw_offset
-            if w + 16 > len(v):
-                return None
-            b = [(v[w + i * 2] & 0x0f) | ((v[w + i * 2 + 1] & 0x0f) << 4) for i in range(8)]
-            frames  = (b[0] & 0x0f) + ((b[0] >> 4) & 0x03) * 10
-            seconds = (b[2] & 0x0f) + ((b[2] >> 4) & 0x07) * 10
-            minutes = (b[4] & 0x0f) + ((b[4] >> 4) & 0x07) * 10
-            hours   = (b[6] & 0x0f) + ((b[6] >> 4) & 0x03) * 10
-            df = (b[0] >> 6) & 0x01
-            return (hours * 3600 + minutes * 60 + seconds) * fps + frames, df
-        return None
+        hours, minutes, seconds, frames, df = tc
+        return (hours * 3600 + minutes * 60 + seconds) * fps + frames, (1 if df else 0)
     except Exception:
         return None
     finally:

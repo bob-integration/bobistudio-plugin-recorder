@@ -1,7 +1,10 @@
 {
-  "version": "0.11.2",
+  "version": "0.12.0",
   "date": "2026-07-12",
   "changes": {
+    "ANC RFC 8331 (0.12.0)": [
+      "Le décodage du timecode de départ (ATC) passe par bobimxl.anc_unpack, qui aiguille sur le codage annoncé par le producteur (RFC 8331 ou legacy maison) → lit indifféremment une source migrée ou non."
+    ],
     "Masquage UI mode tranche (0.11.2)": [
       "Clés du mode tranche (slice_mode) marquées hidden:true dans le config_schema : plus rendues dans la palette ni le panneau ⚙ — pilotage par le réglage global Réglages → Vidéo « Mode tranche » (slice_mode_global). Les clés restent dans le schéma : coercion, déploiement et API inchangés."
     ],

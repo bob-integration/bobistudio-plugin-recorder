@@ -9,7 +9,7 @@
     "class": "mode-media",
     "oklch": "0.78 0.04 230"
   },
-  "version": "0.11.0",
+  "version": "0.11.1",
   "description": "Enregistre un flux MXL vers un fichier. Profils codec (proxy/mezzanine/archive/ProRes/DNxHD), N flux audio indépendants, piste timecode (0, ST 2110-40, ou horloge PTP), segmentation automatique et nommage par template.",
   "nav": {
     "section": "medias",
@@ -45,6 +45,14 @@
       "min": 1,
       "max": 8,
       "default": 1
+    },
+    {
+      "key": "slice_mode",
+      "type": "checkbox",
+      "label": "Mode tranche (latence sous-image)",
+      "help": "Suit une source tranchée au grain de tête (bande par bande) pour traiter l'image plus tôt (latence sous-image). Source non tranchée ou mode désactivé (défaut) = comportement historique.",
+      "default": false,
+      "scope": "system"
     }
   ],
   "media_volume": true,
@@ -93,14 +101,20 @@
       "label": "Démarrer l'enregistrement",
       "endpoint": "/start",
       "params": [],
-      "feedback": {"state": "recording", "value": true}
+      "feedback": {
+        "state": "recording",
+        "value": true
+      }
     },
     {
       "id": "stop",
       "label": "Arrêter l'enregistrement",
       "endpoint": "/stop",
       "params": [],
-      "feedback": {"state": "recording", "value": false}
+      "feedback": {
+        "state": "recording",
+        "value": false
+      }
     }
   ],
   "state": [

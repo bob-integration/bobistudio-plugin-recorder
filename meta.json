@@ -1,7 +1,10 @@
 {
-  "version": "0.11.0",
-  "date": "2026-07-11",
+  "version": "0.11.1",
+  "date": "2026-07-12",
   "changes": {
+    "Réglages mode tranche (0.11.1)": [
+      "Exposition des réglages du mode tranche dans le panneau ⚙ Réglages et la palette (config_schema, scope system) : slice_mode. Schéma/UI seulement — aucun changement de comportement du script."
+    ],
     "Mode tranche MXL (0.11.0)": [
       "MODE TRANCHE (slice_mode, chantier latence sous-trame) : CONSOMMATEUR — sur une source progressive tranchée, la vidéo SUIT le grain de TÊTE par tranches (get_slice, pattern pyramide) et assemble les bandes dans un tampon de trame au fil de l'arrivée ; la trame COMPLÈTE est livrée au muxer exactement comme avant (gain = plus d'attente du commit final ni de copie, quelques ms). Budget 1,5×période, repli grain complet précédent, watchdog stale 0,5 s avec GC entre close/reopen. AUCUN changement de format de fichier ni de timestamps. Défaut OFF = octet-identique."
     ],

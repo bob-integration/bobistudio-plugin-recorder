@@ -9,7 +9,7 @@
     "class": "mode-media",
     "oklch": "0.78 0.04 230"
   },
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "Enregistre un flux MXL vers un fichier. Profils codec (proxy/mezzanine/archive/ProRes/DNxHD), N flux audio indépendants, piste timecode (0, ST 2110-40, ou horloge PTP), segmentation automatique et nommage par template.",
   "nav": {
     "section": "medias",
@@ -120,7 +120,13 @@
       "/status",
       "/input",
       "/clips",
-      "/clips/delete"
+      "/clips/delete",
+      "/state",
+      "/log_level"
+    ],
+    "read_endpoints": [
+      "/state",
+      "/status"
     ]
   },
   "actions": [
@@ -143,6 +149,37 @@
         "state": "recording",
         "value": false
       }
+    },
+    {
+      "id": "log_level",
+      "label": "Niveau de log (à chaud)",
+      "endpoint": "/log_level",
+      "params": [
+        {
+          "key": "level",
+          "label": "Niveau",
+          "type": "text",
+          "default": "info",
+          "options": [
+            {
+              "value": "debug",
+              "label": "Détaillé"
+            },
+            {
+              "value": "info",
+              "label": "Événements (défaut)"
+            },
+            {
+              "value": "warning",
+              "label": "Anomalies seules"
+            },
+            {
+              "value": "error",
+              "label": "Erreurs seules"
+            }
+          ]
+        }
+      ]
     }
   ],
   "state": [
@@ -153,5 +190,27 @@
       "path": "recording",
       "type": "bool"
     }
-  ]
+  ],
+  "param_tree": {
+    "global_groups": [
+      {
+        "label": "Journal (diagnostic)",
+        "endpoint": "/log_level",
+        "fields": {
+          "level": {
+            "label": "Niveau de log",
+            "type": "enum",
+            "options": [
+              "debug",
+              "info",
+              "warning",
+              "error"
+            ],
+            "default": "info",
+            "path": "log_level"
+          }
+        }
+      }
+    ]
+  }
 }

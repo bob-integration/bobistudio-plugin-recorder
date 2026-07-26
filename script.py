@@ -839,7 +839,8 @@ class ControlHandler(BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(json.dumps(payload).encode())
 
     def do_GET(self):
-        if self.path == "/status":
+        # /state = alias de /status (nom canonique des plugins, lu par les macros).
+        if self.path in ("/status", "/state"):
             with state_lock: s = dict(state)
             with _lyt_lock: lyt = dict(_cur_lyt)
             dur  = (time.time() - s["started"]) if s["recording"] and s["started"] else 0.0
@@ -879,6 +880,7 @@ class ControlHandler(BaseHTTPRequestHandler):
                 "tc_source":        s.get("tc_source", "zero"),
                 "anc_shm":          s.get("anc_shm", ""),
                 "media_root":       MEDIA_ROOT,
+                "log_level":        LOG_LEVEL,   # lisible en condition de macro
                 "plugin_version":   PLUGIN_VERSION,
             }})
         elif self.path == "/clips":
@@ -964,6 +966,11 @@ class ControlHandler(BaseHTTPRequestHandler):
                 self._reply(404, {{"error": "not found"}})
             except Exception as e:
                 self._reply(500, {{"error": str(e)}})
+        elif self.path == "/log_level":
+            # Verbosité À CHAUD (pas de redéploiement) : instruction d'incident. Le niveau
+            # PERSISTANT reste le champ `log_level` du config_schema ; celui-ci est volatil.
+            ok = set_log_level(body.get("level") or body.get("log_level"))
+            self._reply(200 if ok else 400, {{"ok": ok, "log_level": LOG_LEVEL}})
         else:
             self._reply(404, {{"error": "not found"}})
 

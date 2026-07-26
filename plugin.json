@@ -9,7 +9,7 @@
     "class": "mode-media",
     "oklch": "0.78 0.04 230"
   },
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "Enregistre un flux MXL vers un fichier. Profils codec (proxy/mezzanine/archive/ProRes/DNxHD), N flux audio indépendants, piste timecode (0, ST 2110-40, ou horloge PTP), segmentation automatique et nommage par template.",
   "nav": {
     "section": "medias",
@@ -35,7 +35,8 @@
     "segment_duration": 0,
     "name_template": "rec_%date%_%heure%",
     "tc_source": "zero",
-    "anc_shm": ""
+    "anc_shm": "",
+    "log_level": "info"
   },
   "config_schema": [
     {
@@ -54,6 +55,32 @@
       "help": "Suit une source tranchée au grain de tête (bande par bande) pour traiter l'image plus tôt (latence sous-image). Source non tranchée ou mode désactivé (défaut) = comportement historique.",
       "default": false,
       "scope": "system"
+    },
+    {
+      "key": "log_level",
+      "type": "select",
+      "label": "Niveau de log",
+      "help": "Verbosité du journal du conteneur. Défaut « Événements » : les faits marquants (démarrage/arrêt, changement de format, reconnexion, repli sur un chemin dégradé, entrée qui apparaît ou disparaît) sont TOUJOURS écrits — après une panne le journal doit permettre de reconstituer l'histoire, et élever le niveau après coup ne récupère rien. Les métriques périodiques (fps, compteurs) ne sont PAS journalisées : elles sont déjà publiées sur :8080. « Détaillé » = lance-flammes par trame, à n'activer que le temps d'un diagnostic (le journal Docker n'est pas roté).",
+      "options": [
+        {
+          "value": "debug",
+          "label": "Détaillé (par trame — diagnostic ponctuel)"
+        },
+        {
+          "value": "info",
+          "label": "Événements (défaut)"
+        },
+        {
+          "value": "warning",
+          "label": "Anomalies seules"
+        },
+        {
+          "value": "error",
+          "label": "Erreurs seules"
+        }
+      ],
+      "default": "info",
+      "scope": "user"
     }
   ],
   "media_volume": true,

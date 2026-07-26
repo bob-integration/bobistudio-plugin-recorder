@@ -1,7 +1,11 @@
 {
-  "version": "0.12.0",
-  "date": "2026-07-12",
+  "version": "0.13.0",
+  "date": "2026-07-26",
   "changes": {
+    "Niveau de log par plugin — silencieux par défaut (0.13.0)": [
+      "Nouveau réglage `log_level` (détaillé / événements / anomalies / erreurs, défaut « Événements »). Les impressions du script sont désormais classées ÉVÉNEMENT (démarrage, câblage d’une entrée, changement de format, reconnexion, repli) vs ANOMALIE (`warning`/`error`) : au niveau par défaut le journal raconte l’histoire du conteneur sans bavardage. Aucune métrique périodique n’est journalisée (le fps est publié sur :8080).",
+      "Pas encore d’endpoint /log_level sur ce plugin : le niveau est appliqué au (re)déploiement. Pilotable par macro via l’étape « config » (config_schema)."
+    ],
     "ANC RFC 8331 (0.12.0)": [
       "Le décodage du timecode de départ (ATC) passe par bobimxl.anc_unpack, qui aiguille sur le codage annoncé par le producteur (RFC 8331 ou legacy maison) → lit indifféremment une source migrée ou non."
     ],

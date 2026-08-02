@@ -1,7 +1,10 @@
 {
-  "version": "0.14.0",
-  "date": "2026-07-26",
+  "version": "0.15.0",
+  "date": "2026-08-02",
   "changes": {
+    "Variante libmxl exposée dans /state (0.15.0)": [
+      "GET /state porte désormais `mxl_lib` : {path, variante} de la libmxl RÉELLEMENT chargée (x86-64-v3/glibc-hwcaps ou baseline), lu via bobimxl.lib_info(). Jusqu'ici cette information n'était constatable que PAR NŒUD (app/placement.py) — un conteneur retombé sur la baseline (~20 % de coût en régime consommateur) ne se voyait qu'indirectement. Protégé par try/except : une erreur de lecture ne casse jamais /state."
+    ],
     "Niveau de log réglable À CHAUD (0.14.0)": [
       "Endpoint POST /log_level {level} sur le contrôle :8082 : bascule la verbosité pendant un incident, sans redéployer ni couper la production. Une valeur hors debug|info|warning|error est REFUSÉE (HTTP 400, {ok:false}) — jamais un 200 silencieux.",
       "Niveau courant publié dans /state (et /state en lecture seule) : le niveau effectif se constate sans redéploiement et s'utilise en CONDITION de macro.",

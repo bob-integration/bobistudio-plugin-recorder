@@ -16,6 +16,15 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 import numpy as np
 import bobimxl   # migration MXL : vidéo (Reader) + audio (AudioReader) + ANC (data Reader) — Phases 1/3
 
+
+def _mxl_lib_state():
+    """Variante libmxl réellement chargée (baseline / x86-64-v3) — diagnostic seul, ne doit
+    JAMAIS faire échouer /state."""
+    try:
+        return bobimxl.lib_info()
+    except Exception:
+        return None
+
 _mxl_inst = bobimxl.Instance()   # domaine MXL ($MXL_DOMAIN ou /dev/shm/mxl)
 
 CONFIG         = {config}
@@ -849,6 +858,7 @@ class ControlHandler(BaseHTTPRequestHandler):
                 if s["file"] and os.path.exists(s["file"]): size = os.path.getsize(s["file"])
             except Exception: pass
             self._reply(200, {{
+                "mxl_lib":          _mxl_lib_state(),
                 "recording":        s["recording"],
                 "file":             s["file"],
                 "duration_s":       round(dur, 1),

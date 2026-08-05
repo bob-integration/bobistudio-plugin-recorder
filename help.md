@@ -42,9 +42,21 @@ Sur une source publiée en mode tranche MXL, le recorder peut suivre l'image **a
 
 ## Bibliothèque
 
-La section bibliothèque liste les clips enregistrés avec durée, taille et date. Le clip en cours d'enregistrement est marqué **live**.
+La section bibliothèque liste les clips enregistrés avec durée, taille et date. Le clip en cours d'enregistrement est marqué **live**. Un clip peut être **supprimé** depuis la bibliothèque
+(action irréversible — le fichier est effacé du stockage).
+
+## Journal (diagnostic)
+
+`log_level` (défaut « Événements ») : les événements marquants (démarrage/arrêt d'enregistrement,
+changement de format d'entrée, reconnexion, repli sur un chemin dégradé) sont toujours écrits ;
+passer en « Détaillé » ajoute un journal par trame — à n'activer que le temps d'un diagnostic, le
+journal Docker n'est pas roté. Réglable à chaud (`/log_level`, sans redéploiement) ou en persistant
+(config_schema, survit au redéploiement).
 
 ## Notes
 
 - Le conteneur doit être associé à un projet pour accéder au bon dossier de stockage
 - Les credentials filebrowser (stockage) sont persistés dans la config — ils survivent au redémarrage du conteneur
+- **ProRes 4444** conserve un canal alpha dans le fichier produit, mais le recorder ne câble qu'une
+  entrée vidéo (pas de Key séparée) : sauf source déjà porteuse d'alpha, le canal alpha du fichier
+  sort opaque.

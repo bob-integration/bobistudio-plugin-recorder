@@ -118,17 +118,16 @@ def _copy_band(dst, src, a, b, lyt):
         dst[o2 + ca * ur:o2 + cb * ur] = src[o2 + ca * ur:o2 + cb * ur]
     return b
 
-V_HEADER_SIZE = 64
-V_RING_SIZE   = CONFIG.get("shm_video_ring", 10)
+# (ex-shm_video_ring/V_RING_SIZE/V_HEADER_SIZE : dimensionnaient un ancien shm maison vidéo —
+# retiré 2026-08-09, constante morte, cf. _make_layout/_detect_fmt ci-dessous.)
 
 A_SAMPLE_RATE = 48000
 A_CHANNELS    = 8
-A_HEADER_SIZE = 64
-A_RING_SIZE   = CONFIG.get("shm_audio_ring", 100)
 # Migration MXL Phase 3 : audio = flux MXL float32 (bobimxl.AudioReader) → ffmpeg -f f32le.
 A_BLOCK       = A_SAMPLE_RATE // 1000               # 48 samples = 1 ms (lecture gapless)
 A_CHUNK_SIZE  = A_BLOCK * A_CHANNELS * 4            # 1 ms float32 8ch (silence/dimensionnement)
-A_TOTAL_SIZE  = A_HEADER_SIZE + A_RING_SIZE * A_CHUNK_SIZE
+# (ex-shm_audio_ring/A_RING_SIZE/A_HEADER_SIZE/A_TOTAL_SIZE : dimensionnaient un ancien shm
+# maison audio ; retiré 2026-08-09, constante morte — A_CHUNK_SIZE reste utile ailleurs.)
 
 AUDIO_COUNT = max(1, min(8, int(CONFIG.get("audio_count") or 1)))
 AUDIO_FIFOS = ["/tmp/recorder_audio_%d.raw" % i for i in range(AUDIO_COUNT)]
@@ -222,7 +221,6 @@ def _make_layout(w, h, chroma="422", bit_depth=8, fps=25,
     frame_h  = h * 2 if interlaced else h
     frame_sz = fr_sz * 2 if interlaced else fr_sz
     f_fps    = int(round(frame_fps)) if (interlaced and frame_fps) else fps
-    total = V_HEADER_SIZE + V_RING_SIZE * fr_sz
     pix_fmt = ({{"420": "yuv420p", "422": "yuv422p", "444": "yuv444p"}}.get(chroma, "yuv422p")
                + (("12le" if bit_depth >= 12 else "10le") if deep else ""))
     black_b = (16 << (bit_depth - 8)).to_bytes(bps, "little")
@@ -230,8 +228,8 @@ def _make_layout(w, h, chroma="422", bit_depth=8, fps=25,
     empty   = black_b * (w * frame_h) + neut_b * (2 * uv_w * (frame_h // ch))
     return dict(width=w, height=h, chroma=chroma, bit_depth=bit_depth, fps=fps, bps=bps,
                 cw=cw, ch=ch, uv_w=uv_w, uv_h=uv_h, y_sz=y_sz, uv_sz=uv_sz, planes=planes,
-                fr_sz=fr_sz, frame_sz=frame_sz, total=total, pix_fmt=pix_fmt, empty=empty,
-                ring=V_RING_SIZE, interlaced=interlaced, field_order=(field_order or "tff"),
+                fr_sz=fr_sz, frame_sz=frame_sz, pix_fmt=pix_fmt, empty=empty,
+                interlaced=interlaced, field_order=(field_order or "tff"),
                 frame_height=frame_h, frame_fps=f_fps)
 
 
@@ -252,23 +250,8 @@ def _weave_fields(first_b, second_b, lyt):
         out += fr.tobytes(); off += psz
     return bytes(out)
 
-def _detect_fmt(path):
-    """Heuristique 16:9 depuis la taille du fichier shm — essaie YUV422 puis YUV420 8 bits."""
-    try: sz = os.path.getsize(path)
-    except OSError: return None
-    fs = (sz - V_HEADER_SIZE) // V_RING_SIZE
-    if fs <= 0: return None
-    k2 = fs / 288.0; k = math.isqrt(int(k2))
-    for kk in (k, k + 1):
-        w, h = kk * 16, kk * 9
-        if w > 0 and w * h * 2 == fs:
-            return {{"width": w, "height": h, "chroma": "422", "bit_depth": 8}}
-    k2 = fs / 216.0; k = math.isqrt(int(k2))
-    for kk in (k, k + 1):
-        w, h = kk * 16, kk * 9
-        if w > 0 and w * h + 2 * (w // 2) * (h // 2) == fs:
-            return {{"width": w, "height": h, "chroma": "420", "bit_depth": 8}}
-    return None
+# (ex-_detect_fmt : heuristique 16:9 depuis la taille d'un ancien shm maison — jamais appelée,
+# reposait sur V_HEADER_SIZE/V_RING_SIZE ci-dessus. Retirée 2026-08-09, code mort.)
 
 # Layout courant partagé entre video_feeder et les fonctions d'enregistrement.
 # Initialisé sur les valeurs CONFIG pour ne pas bloquer le démarrage.

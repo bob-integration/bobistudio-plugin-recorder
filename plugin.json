@@ -9,7 +9,7 @@
     "class": "mode-media",
     "oklch": "0.78 0.04 230"
   },
-  "version": "0.15.1",
+  "version": "0.16.0",
   "description": "Enregistre un flux MXL vers un fichier. Profils codec (proxy/mezzanine/archive/ProRes/DNxHD), N flux audio indépendants, piste timecode (0, ST 2110-40, ou horloge PTP), segmentation automatique et nommage par template.",
   "nav": {
     "section": "medias",
@@ -100,7 +100,7 @@
       {
         "essence": "audio",
         "repeat": "audio_count",
-        "state_field": "audio_shm_{i}",
+        "state_field": "audio_shm_{i1}",
         "label": "Audio {i1}"
       },
       {

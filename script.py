@@ -171,12 +171,12 @@ TC_SOURCE           = str(CONFIG.get("tc_source") or "zero")
 state_lock = threading.Lock()
 # compat : audio_shm (ancienne config mono) → audio_shm_0
 _compat_audio = (CONFIG.get("audio_shm") or "").strip()
-_audio_shms = {{"audio_shm_%d" % i:
-    (CONFIG.get("audio_shm_%d" % i) or (_compat_audio if i == 0 else "")).strip()
+_audio_shms = {{"audio_shm_%d" % (i + 1):
+    (CONFIG.get("audio_shm_%d" % (i + 1)) or (_compat_audio if i == 0 else "")).strip()
     for i in range(AUDIO_COUNT)}}
 state = {{
     "video_shm":        (CONFIG.get("video_shm") or "").strip(),
-    "audio_shm":        _audio_shms.get("audio_shm_0", ""),   # compat hot-wire
+    "audio_shm":        _audio_shms.get("audio_shm_1", ""),   # compat hot-wire
     **_audio_shms,
     "recording":        False,
     "file":             "",
@@ -740,7 +740,7 @@ def video_feeder():
 
 
 def audio_feeder(fifo_idx=0):
-    shm_key = "audio_shm_%d" % fifo_idx
+    shm_key = "audio_shm_%d" % (fifo_idx + 1)
     fifo_path = AUDIO_FIFOS[fifo_idx]
     while True:
         p = rec["proc"]
@@ -847,7 +847,7 @@ class ControlHandler(BaseHTTPRequestHandler):
                 "duration_s":       round(dur, 1),
                 "size_bytes":       size,
                 "video_shm":        s["video_shm"],
-                "audio_shm":        s.get("audio_shm_0", s.get("audio_shm", "")),
+                "audio_shm":        s.get("audio_shm_1", s.get("audio_shm", "")),
                 "source_video": {{
                     "shm":       s["video_shm"],
                     "width":     lyt["width"],  "height":    lyt["frame_height"],
@@ -856,16 +856,16 @@ class ControlHandler(BaseHTTPRequestHandler):
                     "scan":      ("interlaced_" + lyt["field_order"]) if lyt["interlaced"] else "progressive",
                 }} if s["video_shm"] else None,
                 "source_audios": [
-                    {{"shm": s.get("audio_shm_%d" % i, ""), "channels": A_CHANNELS,
+                    {{"shm": s.get("audio_shm_%d" % (i + 1), ""), "channels": A_CHANNELS,
                       "sample_rate": A_SAMPLE_RATE, "track": i + 1}}
                     for i in range(AUDIO_COUNT)
                 ],
                 "source_audio": {{
-                    "shm":        s.get("audio_shm_0", s.get("audio_shm", "")),
+                    "shm":        s.get("audio_shm_1", s.get("audio_shm", "")),
                     "channels":   A_CHANNELS,
                     "sample_rate": A_SAMPLE_RATE,
                     "track": 1,
-                }} if s.get("audio_shm_0") or s.get("audio_shm") else None,
+                }} if s.get("audio_shm_1") or s.get("audio_shm") else None,
                 "profile":          s["profile"],
                 "segment_duration": s["segment_duration"],
                 "name_template":    s["name_template"],
@@ -911,10 +911,10 @@ class ControlHandler(BaseHTTPRequestHandler):
             with state_lock:
                 if essence == "audio":
                     slot = int(body.get("slot") or 0)
-                    key = "audio_shm_%d" % slot
+                    key = "audio_shm_%d" % (slot + 1)
                     if key in state:
                         state[key] = shm
-                    state["audio_shm"] = state.get("audio_shm_0", shm)
+                    state["audio_shm"] = state.get("audio_shm_1", shm)
                 elif essence == "data":
                     state["anc_shm"] = shm
                 else:

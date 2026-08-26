@@ -9,6 +9,17 @@ window.MXLPlugins["recorder"] = {
     const toast = (ctx && ctx.toast) || (() => {});
     const inst  = (ctx && ctx.instance) || {};
 
+    /* i18n (catalogue plugin.recorder.*) — repli sur le français du 2e argument si la clé manque. */
+    const T = (k, repli) => {
+      const v = window.t ? window.t(k) : k;
+      return (v && v !== k) ? v : (repli !== undefined ? repli : k);
+    };
+    if (window.t) {
+      el.querySelectorAll('[data-i18n]').forEach(n => { n.textContent = T(n.dataset.i18n, n.textContent); });
+      el.querySelectorAll('[data-i18n-title]').forEach(n => { n.title = T(n.dataset.i18nTitle, n.title); });
+      el.querySelectorAll('[data-i18n-aria]').forEach(n => n.setAttribute('aria-label', T(n.dataset.i18nAria, n.getAttribute('aria-label'))));
+    }
+
     // Bannière projet
     const _pb = el.querySelector('.rc-project-banner'), _npb = el.querySelector('.rc-noproject-banner');
     if (inst.project) { if (_pb) { _pb.style.display=''; _pb.querySelector('.rc-project-name').textContent=inst.project.name; } }
@@ -26,14 +37,14 @@ window.MXLPlugins["recorder"] = {
     // ── Affichage sources (lecture seule, depuis /status) ────────────────
     function renderSourceInto(item, shm, fmt) {
       item.innerHTML =
-        `<span class="rc-source-shm${shm ? '' : ' rc-source-none'}">${shm || '— aucun câble'}</span>` +
+        `<span class="rc-source-shm${shm ? '' : ' rc-source-none'}">${shm || T('plugin.recorder.no_wire','— aucun câble')}</span>` +
         `<span class="rc-source-fmt">${fmt || ''}</span>`;
     }
     function renderSource(item, shm, fmt) {
       const shmEl = item.querySelector('.rc-source-shm');
       const fmtEl = item.querySelector('.rc-source-fmt');
       if (!shm) {
-        shmEl.textContent = '— aucun câble';
+        shmEl.textContent = T('plugin.recorder.no_wire','— aucun câble');
         shmEl.classList.add('rc-source-none');
         fmtEl.textContent = '';
       } else {
@@ -102,7 +113,7 @@ window.MXLPlugins["recorder"] = {
         el.dataset.rec = rec ? 'true' : 'false';
 
         // Statut
-        $('.rc-state-label').textContent = rec ? 'REC' : 'Arrêté';
+        $('.rc-state-label').textContent = rec ? 'REC' : T('plugin.recorder.st_stopped','Arrêté');
 
         // Stats
         $('.rc-dur').textContent  = rec ? fmtDur(s.duration_s) : '—';
@@ -175,15 +186,15 @@ window.MXLPlugins["recorder"] = {
 
     // ── Transport ────────────────────────────────────────────────────────
     $('.rc-start').onclick = async () => {
-      if (lastStatus.recording) { toast('Déjà en cours', 'warning'); return; }
+      if (lastStatus.recording) { toast(T('plugin.recorder.already_running','Déjà en cours'), 'warning'); return; }
       await api('/start', buildPayload());
-      toast('Enregistrement démarré', 'info');
+      toast(T('plugin.recorder.rec_started','Enregistrement démarré'), 'info');
       setTimeout(refresh, 500);
     };
 
     $('.rc-stop').onclick = async () => {
       await api('/stop', {});
-      toast('Enregistrement arrêté', 'info');
+      toast(T('plugin.recorder.rec_stopped','Enregistrement arrêté'), 'info');
       setTimeout(refresh, 800);
     };
 
@@ -192,14 +203,14 @@ window.MXLPlugins["recorder"] = {
       await api('/stop', {});
       await new Promise(r => setTimeout(r, 400));
       await api('/start', buildPayload());
-      toast('Nouveau clip démarré', 'info');
+      toast(T('plugin.recorder.newclip_started','Nouveau clip démarré'), 'info');
       setTimeout(refresh, 500);
     };
 
     $('.rc-monitor').onclick = () => {
       const v = lastStatus.video_shm;
       const a = lastStatus.audio_shm;
-      if (!v) { toast('Aucune source vidéo liée', 'warning'); return; }
+      if (!v) { toast(T('plugin.recorder.no_video_src','Aucune source vidéo liée'), 'warning'); return; }
       if (window.MXLMonitor) window.MXLMonitor.send(v, (inst.hostname || 'recorder') + ' (source)', a);
       else toast('Moniteur indisponible', 'warning');
     };
@@ -210,9 +221,9 @@ window.MXLPlugins["recorder"] = {
       const count = $('.rc-library-count');
       try {
         const { clips } = await (await api('/clips')).json();
-        count.textContent = clips.length ? `${clips.length} clip${clips.length > 1 ? 's' : ''}` : '';
+        count.textContent = clips.length ? T('plugin.recorder.clips_n','{n} clip(s)').replace('{n}', clips.length) : '';
         if (!clips.length) {
-          list.innerHTML = '<div class="rc-clips-empty">Aucun clip enregistré</div>';
+          list.innerHTML = ('<div class="rc-clips-empty">' + T('plugin.recorder.no_clip','Aucun clip enregistré') + '</div>');
           return;
         }
         const liveFile = lastStatus.file ? lastStatus.file.split('/').pop() : '';
@@ -228,7 +239,7 @@ window.MXLPlugins["recorder"] = {
             <span class="rc-clip-meta">${fmtSize(c.size_bytes)}</span>
             <span class="rc-clip-meta" style="opacity:0.65">${dateStr}</span>
             ${live ? '<span class="rc-clip-live-badge">live</span>' : '<span></span>'}
-            <button class="rc-clip-del" data-name="${live ? '' : c.name}">${live ? '' : 'Supprimer'}</button>
+            <button class="rc-clip-del" data-name="${live ? '' : c.name}">${live ? '' : T('plugin.recorder.delete','Supprimer')}</button>
           </div>`;
         }).join('');
 
@@ -236,15 +247,15 @@ window.MXLPlugins["recorder"] = {
           if (!btn.dataset.name) return;
           btn.onclick = async (e) => {
             e.stopPropagation();
-            if (!confirm(`Supprimer "${btn.dataset.name}" ?`)) return;
+            if (!confirm(T('plugin.recorder.delete_confirm','Supprimer « {name} » ?').replace('{name}', btn.dataset.name))) return;
             const r = await api('/clips/delete', { name: btn.dataset.name });
             const j = await r.json();
-            if (j.ok) { toast('Clip supprimé', 'info'); loadClips(); }
-            else toast(j.error || 'Erreur suppression', 'error');
+            if (j.ok) { toast(T('plugin.recorder.clip_deleted','Clip supprimé'), 'info'); loadClips(); }
+            else toast(j.error || T('plugin.recorder.err_delete','Erreur suppression'), 'error');
           };
         });
       } catch (e) {
-        list.innerHTML = '<div class="rc-clips-empty">Erreur de chargement</div>';
+        list.innerHTML = ('<div class="rc-clips-empty">' + T('plugin.recorder.err_load','Erreur de chargement') + '</div>');
       }
     }
 

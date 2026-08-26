@@ -1,21 +1,21 @@
 <div class="rc-ctl">
   <div class="rc-project-banner" style="display:none">
-    Stockage : <strong class="rc-project-name"></strong>
+    <span data-i18n="plugin.recorder.storage_prefix">Stockage :</span> <strong class="rc-project-name"></strong>
   </div>
   <div class="rc-noproject-banner" style="display:none">
-    Stockage : tous les projets (aucun projet assigné)
+    <span data-i18n="plugin.recorder.storage_all">Stockage : tous les projets (aucun projet assigné)</span>
   </div>
 
   <!-- Statut principal -->
   <div class="rc-head">
     <div class="rc-head-state">
       <span class="rc-dot" aria-hidden="true"></span>
-      <span class="rc-state-label">Arrêté</span>
+      <span class="rc-state-label" data-i18n="plugin.recorder.st_stopped">Arrêté</span>
     </div>
     <div class="rc-head-stats">
-      <span class="rc-stat rc-dur" aria-label="Durée">—</span>
+      <span class="rc-stat rc-dur" data-i18n-aria="plugin.recorder.dur_aria" aria-label="Durée">—</span>
       <span class="rc-sep" aria-hidden="true">·</span>
-      <span class="rc-stat rc-size" aria-label="Taille">—</span>
+      <span class="rc-stat rc-size" data-i18n-aria="plugin.recorder.size_aria" aria-label="Taille">—</span>
       <span class="rc-sep" aria-hidden="true">·</span>
       <span class="rc-stat rc-fps" aria-label="FPS">—</span>
     </div>
@@ -27,11 +27,11 @@
 
   <!-- Transport -->
   <div class="rc-transport">
-    <button class="rc-start btn-rec" aria-label="Démarrer l'enregistrement">
-      <span class="rc-rec-dot" aria-hidden="true"></span>Enregistrer
+    <button class="rc-start btn-rec" data-i18n-aria="plugin.recorder.rec_aria" aria-label="Démarrer l'enregistrement">
+      <span class="rc-rec-dot" aria-hidden="true"></span><span data-i18n="plugin.recorder.rec">Enregistrer</span>
     </button>
-    <button class="rc-stop btn-stop" aria-label="Arrêter l'enregistrement">Arrêter</button>
-    <button class="rc-newclip btn-ghost" title="Terminer le clip en cours et en démarrer un nouveau">Nouveau clip</button>
+    <button class="rc-stop btn-stop" data-i18n-aria="plugin.recorder.stop_aria" aria-label="Arrêter l'enregistrement" data-i18n="plugin.recorder.stop">Arrêter</button>
+    <button class="rc-newclip btn-ghost" data-i18n-title="plugin.recorder.newclip_tip" title="Terminer le clip en cours et en démarrer un nouveau" data-i18n="plugin.recorder.newclip">Nouveau clip</button>
     <button class="rc-monitor btn-ghost">Monitoring</button>
     <span class="rc-version"></span>
   </div>
@@ -40,11 +40,11 @@
   <div class="rc-config">
 
     <div class="rc-section">
-      <div class="rc-section-hd">Sources</div>
+      <div class="rc-section-hd" data-i18n="plugin.recorder.sources">Sources</div>
       <div class="rc-section-body rc-sources-info">
         <div class="rc-source-item rc-source-video">
-          <span class="rc-source-label">Vidéo</span>
-          <span class="rc-source-shm rc-source-none">— aucun câble</span>
+          <span class="rc-source-label" data-i18n="plugin.recorder.video">Vidéo</span>
+          <span class="rc-source-shm rc-source-none" data-i18n="plugin.recorder.no_wire">— aucun câble</span>
           <span class="rc-source-fmt"></span>
         </div>
         <div class="rc-sources-audio"></div>
@@ -52,7 +52,7 @@
     </div>
 
     <div class="rc-section rc-section-encodage">
-      <div class="rc-section-hd">Encodage</div>
+      <div class="rc-section-hd" data-i18n="plugin.recorder.encoding">Encodage</div>
       <div class="rc-section-body rc-section-body--col">
 
         <div class="rc-profile-family">
@@ -100,7 +100,7 @@
         </div>
 
         <div class="rc-profile-family">
-          <span class="rc-family-label">Avid DNxHD <span class="rc-family-note">1080p uniquement</span></span>
+          <span class="rc-family-label">Avid DNxHD <span class="rc-family-note" data-i18n="plugin.recorder.dnxhd_1080_only">1080p uniquement</span></span>
           <div class="rc-seg-group" role="group" aria-label="Profil DNxHD">
             <button class="rc-profile-btn rc-profile-btn--dnx" data-val="dnxhd_sq"
                     title="1920×1080 @ 23.976 / 25 / 29.97 fps">
@@ -124,10 +124,10 @@
     </div>
 
     <div class="rc-section">
-      <div class="rc-section-hd">Segmentation</div>
+      <div class="rc-section-hd" data-i18n="plugin.recorder.seg">Segmentation</div>
       <div class="rc-section-body">
-        <div class="rc-seg-group" role="group" aria-label="Durée des segments">
-          <button class="rc-seg-btn" data-val="0">Continue</button>
+        <div class="rc-seg-group" role="group" data-i18n-aria="plugin.recorder.seg_aria" aria-label="Durée des segments">
+          <button class="rc-seg-btn" data-val="0" data-i18n="plugin.recorder.seg_continuous">Continue</button>
           <button class="rc-seg-btn" data-val="600">10 min</button>
           <button class="rc-seg-btn" data-val="1800">30 min</button>
           <button class="rc-seg-btn" data-val="3600">1 h</button>
@@ -136,7 +136,7 @@
     </div>
 
     <div class="rc-section">
-      <div class="rc-section-hd">Nommage</div>
+      <div class="rc-section-hd" data-i18n="plugin.recorder.naming">Nommage</div>
       <div class="rc-section-body">
         <div class="rc-tpl-row">
           <input class="rc-tpl" placeholder="rec_%date%_%heure%" spellcheck="false">
@@ -154,9 +154,9 @@
   <!-- Bibliothèque -->
   <div class="rc-library">
     <div class="rc-library-hd">
-      <span class="rc-section-hd">Bibliothèque</span>
+      <span class="rc-section-hd" data-i18n="plugin.recorder.library">Bibliothèque</span>
       <span class="rc-library-count"></span>
-      <button class="rc-refresh-clips" title="Rafraîchir" aria-label="Rafraîchir la bibliothèque">↺</button>
+      <button class="rc-refresh-clips" data-i18n-title="plugin.recorder.refresh_tip" title="Rafraîchir" data-i18n-aria="plugin.recorder.refresh_aria" aria-label="Rafraîchir la bibliothèque">↺</button>
     </div>
     <div class="rc-clips-list"></div>
   </div>

@@ -194,7 +194,27 @@ state = {{
 rec = {{"proc": None}}
 metrics_lock = threading.Lock()
 metrics = {{"recording": False, "plugin_version": PLUGIN_VERSION, "fps": 0.0,
-            "slice_mode": False}}   # vrai dès qu'une source TRANCHÉE est effectivement suivie
+            "slice_mode": False,    # vrai dès qu'une source TRANCHÉE est effectivement suivie
+            "record_error": "",     # dernier arrêt ANORMAL d'ffmpeg (vide = aucun)
+            "ffmpeg_log": []}}      # dernières lignes d'erreur d'ffmpeg
+
+# ── Journal d'ffmpeg : il tournait en `stderr=DEVNULL`. Un ffmpeg qui refusait un profil (DNxHD
+# hors 1080, résolution non supportée…) ou mourait en cours de route ne laissait AUCUNE trace, et
+# l'état restait « enregistre » sur un fichier vide. Ses erreurs sont désormais lues, journalisées
+# et publiées ; sa mort est détectée par le segmenteur (cf. _watch_ffmpeg).
+_FF_TAIL = 30
+
+def _drain_ffmpeg_stderr(proc):
+    try:
+        for raw in iter(proc.stderr.readline, b""):
+            line = raw.decode("utf-8", "replace").rstrip()
+            if not line:
+                continue
+            log("ffmpeg : %s" % line, "warning")
+            with metrics_lock:
+                metrics["ffmpeg_log"] = (metrics["ffmpeg_log"] + [line])[-_FF_TAIL:]
+    except Exception:
+        pass
 
 _clips_db_lock = threading.Lock()
 _CLIPS_DB = os.path.join(MEDIA_ROOT, ".clips.db")
@@ -468,7 +488,10 @@ def _start_record(name_tpl=None, profile_name=None, counter=None):
     start_tc = _tc_frames_to_str(start_frames, fps)
 
     cmd = _build_ffmpeg_cmd(out, prof, lyt, start_tc=start_tc)
-    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    threading.Thread(target=_drain_ffmpeg_stderr, args=(p,), daemon=True).start()
+    with metrics_lock:
+        metrics["record_error"] = ""; metrics["ffmpeg_log"] = []
     rec["proc"] = p
     with state_lock:
         state["recording"]     = True
@@ -536,9 +559,34 @@ def _stop_record():
 
 
 # ─── segmentation thread ──────────────────────────────────────────────────────
+def _watch_ffmpeg():
+    """ffmpeg mort alors qu'on enregistre → on le DIT (journal + `record_error`) et l'état repasse à
+    « arrêté », au lieu d'afficher un enregistrement qui n'écrit plus rien."""
+    p = rec["proc"]
+    with state_lock:
+        recording = state["recording"]; out = state.get("file")
+    if not (recording and p is not None):
+        return
+    rc = p.poll()
+    if rc is None:
+        return
+    with metrics_lock:
+        tail = list(metrics.get("ffmpeg_log") or [])[-3:]
+    msg = "ffmpeg s'est arrêté (code %s) pendant l'enregistrement de %s%s" % (
+        rc, os.path.basename(out or "?"), (" — " + " | ".join(tail)) if tail else "")
+    log(msg, "error")
+    with metrics_lock:
+        metrics["record_error"] = msg
+    _stop_record()
+
+
 def segmenter():
     while True:
         time.sleep(1)
+        try:
+            _watch_ffmpeg()
+        except Exception as e:
+            log("surveillance ffmpeg : %s" % e, "warning")
         with state_lock:
             if not state["recording"]:
                 continue
@@ -814,6 +862,10 @@ def audio_feeder(fifo_idx=0):
 class MetricsHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         with metrics_lock: payload = dict(metrics)
+        # Bouches-trous amont ÉCARTÉS (cf. bobimxl.MXL_GRAIN_FLAG_INVALID) : seul témoin du
+        # comblement d'un trou par le producteur — cadence, index et statut de lecture restent
+        # tous parfaits pendant l'épisode. Calculé à la requête : aucun coût par trame.
+        payload["invalid_grains"] = bobimxl.invalid_grains_report()
         self.send_response(200); self.send_header("Content-Type", "application/json")
         self.end_headers(); self.wfile.write(json.dumps(payload).encode())
     def log_message(self, *a): pass
@@ -843,6 +895,8 @@ class ControlHandler(BaseHTTPRequestHandler):
             self._reply(200, {{
                 "mxl_lib":          _mxl_lib_state(),
                 "recording":        s["recording"],
+                "record_error":     metrics.get("record_error", ""),   # arrêt anormal d'ffmpeg
+                "ffmpeg_log":       list(metrics.get("ffmpeg_log") or [])[-10:],
                 "file":             s["file"],
                 "duration_s":       round(dur, 1),
                 "size_bytes":       size,

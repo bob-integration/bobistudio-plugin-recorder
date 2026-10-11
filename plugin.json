@@ -9,7 +9,7 @@
     "class": "mode-media",
     "oklch": "0.78 0.04 230"
   },
-  "version": "0.25.0",
+  "version": "0.26.0",
   "description": "Enregistre un flux MXL vers un fichier. Profils codec (proxy/mezzanine/archive/ProRes/DNxHD), N flux audio indépendants, piste timecode (0, ST 2110-40, ou horloge PTP), fichier lisible pendant l'enregistrement (MOV fragmenté ou MXF growing), segmentation automatique, boucle et nommage par template.",
   "nav": {
     "section": "medias",
@@ -39,7 +39,9 @@
     "log_level": "info",
     "growing": "",
     "audio_layout": "multi",
-    "audio_channels": 8
+    "audio_channels": 8,
+    "folder": "",
+    "preset": ""
   },
   "config_schema": [
     {
@@ -68,7 +70,10 @@
           "value": "mono",
           "label": "Mono (une piste par canal)"
         }
-      ]
+      ],
+      "hidden": true,
+      "scope": "user",
+      "redeploiement": false
     },
     {
       "key": "audio_channels",
@@ -76,7 +81,10 @@
       "type": "number",
       "min": 1,
       "max": 8,
-      "default": 8
+      "default": 8,
+      "hidden": true,
+      "scope": "user",
+      "redeploiement": false
     },
     {
       "key": "log_level",
@@ -103,6 +111,80 @@
       ],
       "default": "info",
       "scope": "user"
+    },
+    {
+      "key": "profile",
+      "label": "Profil d'encodage",
+      "type": "text",
+      "hidden": true,
+      "scope": "user",
+      "redeploiement": false,
+      "default": "proxy"
+    },
+    {
+      "key": "segment_duration",
+      "label": "Durée des segments (s, 0 = continu)",
+      "type": "number",
+      "hidden": true,
+      "scope": "user",
+      "redeploiement": false,
+      "min": 0,
+      "default": 0
+    },
+    {
+      "key": "loop_minutes",
+      "label": "Boucle (minutes, 0 = désactivée)",
+      "type": "number",
+      "hidden": true,
+      "scope": "user",
+      "redeploiement": false,
+      "min": 0,
+      "default": 0
+    },
+    {
+      "key": "growing",
+      "label": "Lisible pendant l'enregistrement",
+      "type": "text",
+      "hidden": true,
+      "scope": "user",
+      "redeploiement": false,
+      "default": ""
+    },
+    {
+      "key": "tc_source",
+      "label": "Source du timecode",
+      "type": "text",
+      "hidden": true,
+      "scope": "user",
+      "redeploiement": false,
+      "default": "zero"
+    },
+    {
+      "key": "folder",
+      "label": "Dossier d'enregistrement (sous la racine média)",
+      "type": "text",
+      "hidden": true,
+      "scope": "user",
+      "redeploiement": false,
+      "default": ""
+    },
+    {
+      "key": "name_template",
+      "label": "Nom du prochain enregistrement",
+      "type": "text",
+      "hidden": true,
+      "scope": "user",
+      "redeploiement": false,
+      "default": "rec_%date%_%heure%"
+    },
+    {
+      "key": "preset",
+      "label": "Préréglage appliqué",
+      "type": "text",
+      "hidden": true,
+      "scope": "user",
+      "redeploiement": false,
+      "default": ""
     }
   ],
   "media_volume": true,
@@ -139,6 +221,7 @@
     "endpoints": [
       "/start",
       "/stop",
+      "/config",
       "/cut",
       "/loop_save",
       "/status",
@@ -151,7 +234,12 @@
     "read_endpoints": [
       "/state",
       "/status"
-    ]
+    ],
+    "recall": {
+      "source": "plugin_store",
+      "scope": "",
+      "endpoint": "/config"
+    }
   },
   "actions": [
     {
@@ -210,12 +298,133 @@
           "key": "audio_channels",
           "label": "Canaux par entrée (1-8)",
           "type": "number"
+        },
+        {
+          "key": "name_template",
+          "label": "Nom du prochain enregistrement",
+          "type": "text"
+        },
+        {
+          "key": "folder",
+          "label": "Dossier (sous la racine média)",
+          "type": "text"
         }
       ],
       "feedback": {
         "state": "recording",
         "value": true
       }
+    },
+    {
+      "id": "set_config",
+      "label": "Régler (sans enregistrer) : profil, dossier, nom…",
+      "endpoint": "/config",
+      "params": [
+        {
+          "key": "profile",
+          "label": "Profil d'encodage",
+          "type": "text"
+        },
+        {
+          "key": "name_template",
+          "label": "Nom du prochain enregistrement",
+          "type": "text"
+        },
+        {
+          "key": "folder",
+          "label": "Dossier (sous la racine média)",
+          "type": "text"
+        },
+        {
+          "key": "segment_duration",
+          "label": "Segments (s, 0 = continu)",
+          "type": "number"
+        },
+        {
+          "key": "loop_minutes",
+          "label": "Boucle (minutes, 0 = désactivée)",
+          "type": "number"
+        },
+        {
+          "key": "growing",
+          "label": "Lisible pendant l'enregistrement",
+          "type": "text",
+          "options": [
+            {
+              "value": "",
+              "label": "Non"
+            },
+            {
+              "value": "mov",
+              "label": "MOV fragmenté"
+            },
+            {
+              "value": "mxf",
+              "label": "MXF growing (bmx)"
+            },
+            {
+              "value": "avid",
+              "label": "Avid OP-Atom growing (DNxHD)"
+            }
+          ]
+        },
+        {
+          "key": "audio_layout",
+          "label": "Disposition audio",
+          "type": "text",
+          "options": [
+            {
+              "value": "multi",
+              "label": "Multicanal"
+            },
+            {
+              "value": "stereo",
+              "label": "Stéréo"
+            },
+            {
+              "value": "mono",
+              "label": "Mono"
+            }
+          ]
+        },
+        {
+          "key": "audio_channels",
+          "label": "Canaux par entrée (1-8)",
+          "type": "number"
+        },
+        {
+          "key": "tc_source",
+          "label": "Source du timecode",
+          "type": "text",
+          "options": [
+            {
+              "value": "zero",
+              "label": "Zéro"
+            },
+            {
+              "value": "anc",
+              "label": "ANC ST 2110-40"
+            },
+            {
+              "value": "ptp",
+              "label": "Horloge PTP"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "apply_preset",
+      "label": "Appliquer un préréglage",
+      "core": "recall",
+      "params": [
+        {
+          "key": "memory",
+          "label": "Préréglage",
+          "type": "number",
+          "options_from": "recall"
+        }
+      ]
     },
     {
       "id": "stop",
@@ -334,6 +543,55 @@
       "endpoint": "/status",
       "path": "audio_channels",
       "type": "number"
+    },
+    {
+      "id": "preset",
+      "label": "Préréglage appliqué",
+      "endpoint": "/status",
+      "path": "preset",
+      "type": "text"
+    },
+    {
+      "id": "folder",
+      "label": "Dossier d'enregistrement",
+      "endpoint": "/status",
+      "path": "folder",
+      "type": "text"
+    },
+    {
+      "id": "name_template",
+      "label": "Nom du prochain enregistrement",
+      "endpoint": "/status",
+      "path": "name_template",
+      "type": "text"
+    },
+    {
+      "id": "profile",
+      "label": "Profil d'encodage",
+      "endpoint": "/status",
+      "path": "profile",
+      "type": "text"
+    },
+    {
+      "id": "segment_duration",
+      "label": "Durée des segments (s)",
+      "endpoint": "/status",
+      "path": "segment_duration",
+      "type": "number"
+    },
+    {
+      "id": "duration_s",
+      "label": "Durée de l'enregistrement en cours (s)",
+      "endpoint": "/status",
+      "path": "duration_s",
+      "type": "number"
+    },
+    {
+      "id": "free_bytes",
+      "label": "Espace libre (octets)",
+      "endpoint": "/status",
+      "path": "free_bytes",
+      "type": "number"
     }
   ],
   "param_tree": {
@@ -357,5 +615,10 @@
         }
       }
     ]
+  },
+  "state_volume": true,
+  "store": {
+    "scope": "",
+    "unique_name": true
   }
 }

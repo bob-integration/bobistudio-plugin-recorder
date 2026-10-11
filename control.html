@@ -6,6 +6,13 @@
     <span data-i18n="plugin.recorder.storage_all">Stockage : tous les projets (aucun projet assigné)</span>
   </div>
 
+  <div class="rc-tabs" role="tablist">
+    <button class="rc-tab active" data-tab="one" role="tab" data-i18n="plugin.recorder.tab_one">Ce recorder</button>
+    <button class="rc-tab" data-tab="all" role="tab" data-i18n="plugin.recorder.tab_all">Tous les recorders</button>
+  </div>
+
+  <!-- ═══ Exploitation : un seul recorder ═══ -->
+  <div class="rc-pane" data-pane="one">
   <!-- Statut principal -->
   <div class="rc-head">
     <div class="rc-head-state">
@@ -26,6 +33,30 @@
     <div class="rc-alert" role="status" hidden></div>
   </div>
 
+
+  <!-- Source, nom du prochain enregistrement, préréglage : tout ce qu'il faut pour enregistrer -->
+  <div class="rc-oper">
+    <div class="rc-oper-row rc-source-item rc-source-video">
+      <span class="rc-source-label" data-i18n="plugin.recorder.source">Source</span>
+      <span class="rc-source-shm rc-source-none" data-i18n="plugin.recorder.no_wire">— aucun câble</span>
+      <span class="rc-source-fmt"></span>
+      <span class="rc-source-aud"></span>
+      <button class="rc-monitor btn-ghost" data-i18n="plugin.recorder.monitoring">Monitoring</button>
+    </div>
+    <div class="rc-oper-row">
+      <label class="rc-name-wrap"><span data-i18n="plugin.recorder.next_name">Nom du prochain enregistrement</span>
+        <input class="rc-name" spellcheck="false" placeholder="rec_%date%_%heure%"></label>
+      <span class="rc-free" data-i18n-title="plugin.recorder.free_tip" title="Espace restant sur le volume média"></span>
+    </div>
+    <div class="rc-oper-row rc-presetline">
+      <span class="rc-source-label" data-i18n="plugin.recorder.preset">Préréglage</span>
+      <strong class="rc-preset-name">—</strong>
+      <span class="rc-preset-mod" hidden data-i18n="plugin.recorder.preset_modified">modifié</span>
+      <span class="rc-summary"></span>
+      <button class="rc-open-settings btn-ghost" data-i18n="plugin.recorder.settings_btn">Réglages…</button>
+    </div>
+  </div>
+
   <!-- Transport -->
   <div class="rc-transport">
     <button class="rc-start btn-rec" data-i18n-aria="plugin.recorder.rec_aria" aria-label="Démarrer l'enregistrement">
@@ -33,24 +64,63 @@
     </button>
     <button class="rc-stop btn-stop" data-i18n-aria="plugin.recorder.stop_aria" aria-label="Arrêter l'enregistrement" data-i18n="plugin.recorder.stop">Arrêter</button>
     <button class="rc-newclip btn-ghost" data-i18n-title="plugin.recorder.newclip_tip" title="Clore le fichier en cours et enchaîner sur un nouveau, sans perdre une trame" data-i18n="plugin.recorder.newclip">Nouveau clip</button>
-    <button class="rc-monitor btn-ghost">Monitoring</button>
     <span class="rc-version"></span>
   </div>
 
-  <!-- Configuration -->
-  <div class="rc-config">
 
-    <div class="rc-section">
-      <div class="rc-section-hd" data-i18n="plugin.recorder.sources">Sources</div>
-      <div class="rc-section-body rc-sources-info">
-        <div class="rc-source-item rc-source-video">
-          <span class="rc-source-label" data-i18n="plugin.recorder.video">Vidéo</span>
-          <span class="rc-source-shm rc-source-none" data-i18n="plugin.recorder.no_wire">— aucun câble</span>
-          <span class="rc-source-fmt"></span>
-        </div>
-        <div class="rc-sources-audio"></div>
-      </div>
+  <!-- Bibliothèque : composant commun (static/js/media_library.js), ouvert sur les clips de CE
+       recorder ; le filtre se retire pour parcourir toute la base. -->
+  <div class="rc-library">
+    <div class="rc-library-hd"><span class="rc-section-hd" data-i18n="plugin.recorder.library">Bibliothèque</span></div>
+    <div class="rc-lib-host"></div>
+  </div>
+  </div>
+
+  <!-- ═══ Tous les recorders ═══ -->
+  <div class="rc-pane" data-pane="all" hidden>
+    <div class="rc-bulk">
+      <label class="rc-bulk-pick"><input type="checkbox" class="rc-all-sel"> <span data-i18n="plugin.recorder.sel_all">Tout</span></label>
+      <span class="rc-bulk-n"></span>
+      <select class="rc-bulk-preset"></select>
+      <button class="rc-bulk-apply btn-ghost" data-i18n="plugin.recorder.bulk_apply">Appliquer le préréglage</button>
+      <input class="rc-bulk-folder" spellcheck="false" data-i18n-ph="plugin.recorder.folder_ph" placeholder="dossier">
+      <button class="rc-bulk-setfolder btn-ghost" data-i18n="plugin.recorder.bulk_folder">Changer le dossier</button>
+      <button class="rc-bulk-rec btn-ghost rc-bulk-recbtn" data-i18n="plugin.recorder.bulk_rec">REC</button>
+      <button class="rc-bulk-stop btn-ghost" data-i18n="plugin.recorder.bulk_stop">STOP</button>
+      <button class="rc-create-open btn-ghost" data-i18n="plugin.recorder.create_btn">Créer plusieurs…</button>
     </div>
+    <div class="rc-tbl-wrap">
+      <table class="rc-tbl">
+        <thead><tr>
+          <th></th><th data-i18n="plugin.recorder.col_host">Recorder</th><th data-i18n="plugin.recorder.col_source">Source</th>
+          <th data-i18n="plugin.recorder.next_name">Nom du prochain enregistrement</th><th data-i18n="plugin.recorder.preset">Préréglage</th>
+          <th data-i18n="plugin.recorder.col_state">État</th><th data-i18n="plugin.recorder.col_dur">Durée</th><th data-i18n="plugin.recorder.col_free">Espace</th>
+        </tr></thead>
+        <tbody class="rc-tbl-body"></tbody>
+      </table>
+    </div>
+    <div class="rc-tbl-empty" hidden data-i18n="plugin.recorder.none">Aucun recorder déployé.</div>
+  </div>
+
+  <!-- ═══ Fenêtre des réglages techniques + préréglages ═══ -->
+  <dialog class="rc-dlg rc-settings">
+    <div class="rc-dlg-hd"><strong data-i18n="plugin.recorder.settings_title">Réglages d'enregistrement</strong>
+      <button class="rc-dlg-x btn-ghost" data-close aria-label="×">×</button></div>
+    <div class="rc-dlg-body">
+      <div class="rc-presetbar">
+        <span class="rc-family-label" data-i18n="plugin.recorder.presets">Préréglages</span>
+        <select class="rc-p-select"></select>
+        <button class="rc-p-apply btn-ghost" data-i18n="plugin.recorder.p_apply" data-i18n-title="plugin.recorder.p_apply_tip" title="Charger ce préréglage dans CE recorder">Appliquer</button>
+        <button class="rc-p-delete btn-ghost" data-i18n="plugin.recorder.p_delete">Supprimer</button>
+        <span class="rc-p-sep"></span>
+        <input class="rc-p-name" spellcheck="false" maxlength="60" data-i18n-ph="plugin.recorder.p_name_ph" placeholder="Nom du préréglage">
+        <button class="rc-p-save btn-ghost" data-i18n="plugin.recorder.p_save" data-i18n-title="plugin.recorder.p_save_tip" title="Enregistre les réglages ci-dessous (écrase un préréglage du même nom)">Enregistrer</button>
+        <span class="rc-p-sep"></span>
+        <a class="rc-p-export btn-ghost" href="/api/plugins/recorder/presets-export" download="recorder-presets.json" data-i18n="plugin.recorder.p_export">Exporter</a>
+        <label class="rc-p-import btn-ghost"><span data-i18n="plugin.recorder.p_import">Importer</span><input type="file" accept="application/json,.json" hidden></label>
+      </div>
+      <div class="rc-config">
+  
 
     <div class="rc-section rc-section-encodage">
       <div class="rc-section-hd" data-i18n="plugin.recorder.encoding">Encodage</div>
@@ -194,13 +264,51 @@
       </div>
     </div>
 
-  </div>
 
-  <!-- Bibliothèque : composant commun (static/js/media_library.js), ouvert sur les clips de CE
-       recorder ; le filtre se retire pour parcourir toute la base. -->
-  <div class="rc-library">
-    <div class="rc-library-hd"><span class="rc-section-hd" data-i18n="plugin.recorder.library">Bibliothèque</span></div>
-    <div class="rc-lib-host"></div>
-  </div>
+        <div class="rc-section">
+          <div class="rc-section-hd" data-i18n="plugin.recorder.folder">Dossier</div>
+          <div class="rc-section-body">
+            <input class="rc-folder" spellcheck="false" placeholder="" data-i18n-ph="plugin.recorder.folder_ph">
+            <span class="rc-grow-note" data-i18n="plugin.recorder.folder_help">Sous-dossier de la racine média (vide = racine). Ignoré en Avid.</span>
+          </div>
+        </div>
+        <div class="rc-section">
+          <div class="rc-section-hd" data-i18n="plugin.recorder.tc">Timecode</div>
+          <div class="rc-section-body">
+            <select class="rc-tc">
+              <option value="zero" data-i18n="plugin.recorder.tc_zero">Zéro</option>
+              <option value="anc" data-i18n="plugin.recorder.tc_anc">ANC ST 2110-40</option>
+              <option value="ptp" data-i18n="plugin.recorder.tc_ptp">Horloge PTP</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="rc-dlg-ft">
+      <span class="rc-dlg-note"></span>
+      <button class="rc-apply btn-ghost rc-primary" data-i18n="plugin.recorder.apply_here">Appliquer à ce recorder</button>
+      <button class="btn-ghost" data-close data-i18n="plugin.recorder.close">Fermer</button>
+    </div>
+  </dialog>
+
+  <!-- ═══ Création en série ═══ -->
+  <dialog class="rc-dlg rc-create">
+    <div class="rc-dlg-hd"><strong data-i18n="plugin.recorder.create_title">Créer plusieurs recorders</strong>
+      <button class="rc-dlg-x btn-ghost" data-close aria-label="×">×</button></div>
+    <div class="rc-dlg-body rc-form">
+      <label><span data-i18n="plugin.recorder.c_preset">Préréglage</span><select class="rc-c-preset"></select></label>
+      <label><span data-i18n="plugin.recorder.c_count">Nombre</span><input type="number" class="rc-c-count" min="1" max="50" value="3"></label>
+      <label><span data-i18n="plugin.recorder.c_node">Nœud</span><select class="rc-c-node"></select></label>
+      <label><span data-i18n="plugin.recorder.c_host">Modèle de nom du recorder</span><input class="rc-c-host" value="recorder-{n}" spellcheck="false"></label>
+      <label><span data-i18n="plugin.recorder.c_name">Nom du prochain enregistrement</span><input class="rc-c-name" value="Source {n}" spellcheck="false"></label>
+      <label><span data-i18n="plugin.recorder.c_sources">Sources (une par ligne : vidéo[, audio])</span><textarea class="rc-c-sources" rows="4" spellcheck="false"></textarea></label>
+      <div class="rc-c-plan"></div>
+    </div>
+    <div class="rc-dlg-ft">
+      <span class="rc-dlg-note rc-c-note"></span>
+      <button class="rc-c-go btn-ghost rc-primary" data-i18n="plugin.recorder.c_go">Créer</button>
+      <button class="btn-ghost" data-close data-i18n="plugin.recorder.close">Fermer</button>
+    </div>
+  </dialog>
 
 </div>

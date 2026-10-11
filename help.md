@@ -2,6 +2,16 @@
 
 Enregistre un flux MXL (vidéo + N pistes audio) vers un fichier. Profils codec broadcast, segmentation automatique, nommage par template, bibliothèque de clips.
 
+## Interface : exploitation, réglages, préréglages
+
+La page ne garde que l'**exploitation** : source, **nom du prochain enregistrement** (modifiable), état, durée, espace restant, REC / STOP, bibliothèque, et le **préréglage** appliqué (« modifié » s'il a été retouché depuis). Tous les réglages techniques sont dans la fenêtre **Réglages…**.
+
+- **Préréglage** = profil, segmentation, boucle, fichier lisible, audio, timecode et **dossier**. Le nom du prochain enregistrement n'en fait PAS partie (il est propre à chaque recorder). Enregistrer, appliquer, supprimer, exporter / importer entre serveurs : fenêtre Réglages.
+- **Appliquer** n'interrompt jamais un enregistrement : le réglage vaut pour le suivant.
+- Onglet **Tous les recorders** : un tableau (source, nom du prochain fichier modifiable dans la cellule, préréglage et écart, état, durée, espace). Sélection multiple : appliquer un préréglage, changer le dossier, REC / STOP groupés.
+- **Créer plusieurs…** : préréglage, nombre, nœud, modèle de nom (`{n}` = numéro) et sources (une par ligne, `vidéo[, audio]`) ; un recorder par source, le même préréglage partout.
+- **Macros** : action « Régler » (tous les réglages d'un préréglage, plus nom et dossier), « Appliquer un préréglage » (rappel du store), et `start` accepte nom et dossier. États lisibles : préréglage, dossier, nom, durée, espace libre.
+
 ## Sources
 
 Les sources vidéo et audio sont câblées depuis la page **Câbles** (hot-wire). L'UI affiche les sources actives avec leurs infos de format (résolution, fps, chroma, canaux).

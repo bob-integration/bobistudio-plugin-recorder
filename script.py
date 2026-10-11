@@ -11,7 +11,7 @@
 # str.format() TEMPLATE: ONLY placeholders are {config}, {hostname}, {plugin_version}.
 # Every other literal brace MUST be doubled {{ }}.
 # ─────────────────────────────────────────────────────────────────────────────
-import os, time, json, signal, threading, subprocess, datetime, sqlite3, collections, queue
+import os, shutil, time, json, signal, threading, subprocess, datetime, sqlite3, collections, queue
 from http.server import HTTPServer, BaseHTTPRequestHandler
 import numpy as np
 import bobimxl   # migration MXL : vidéo (Reader) + audio (AudioReader) + ANC (data Reader) — Phases 1/3
@@ -255,6 +255,19 @@ def _norm_growing(v):
     return v if v in GROWING_EXT else ""
 
 
+def _norm_folder(v):
+    """Sous-dossier de MEDIA_ROOT où poser les enregistrements : segments propres, sans `..`,
+    sans séparateur de tête (la sortie de MEDIA_ROOT est refusée ici ET par _make_filename)."""
+    parts = [x for x in str(v or "").replace("\\", "/").split("/") if x not in ("", ".", "..")]
+    return "/".join(parts)
+
+
+def _effective_tpl(folder, tpl):
+    """Modèle de nom réellement passé à la session : dossier + nom du prochain enregistrement."""
+    f = _norm_folder(folder)
+    return (f + "/" + tpl) if f else tpl
+
+
 DEFAULT_PROFILE     = str(CONFIG.get("profile") or "proxy")
 SEGMENT_DURATION    = int(CONFIG.get("segment_duration") or 0)
 NAME_TEMPLATE       = str(CONFIG.get("name_template") or "rec_%date%_%heure%")
@@ -283,9 +296,87 @@ state = {{
     "audio_layout":     _norm_layout(CONFIG.get("audio_layout")),   # multi | stereo | mono
     "audio_channels":   _norm_channels(CONFIG.get("audio_channels") or A_CHANNELS),
     "anc_shm":          (CONFIG.get("anc_shm") or "").strip(),
+    "folder":           _norm_folder(CONFIG.get("folder")),         # sous-dossier de MEDIA_ROOT
+    "preset":           str(CONFIG.get("preset") or ""),            # préréglage appliqué en dernier (nom)
     "fmt":              None,   # format injecté via POST /input{{format:...}} par l'orchestrateur
 }}
 rec = {{"proc": None}}
+
+# ─── Réglages d'enregistrement : application commune (/start, /config) + persistance ──────────
+# Un « préréglage » est exactement cet ensemble de clés (SETTING_KEYS, hors `name_template` qui est
+# le NOM du prochain enregistrement, propre à chaque recorder, et hors `preset`, simple étiquette).
+SETTING_KEYS = ("profile", "segment_duration", "loop_minutes", "growing", "audio_layout",
+                "audio_channels", "tc_source", "folder")
+
+
+def _apply_settings(body):
+    """Applique à `state` les réglages présents dans `body` (les absents ne bougent pas), normalisés.
+    Appelée sous state_lock. Retourne la liste des clés effectivement CHANGÉES."""
+    before = dict(state)
+    if body.get("profile") in PROFILES:
+        state["profile"] = body["profile"]
+    if body.get("segment_duration") is not None:
+        state["segment_duration"] = max(0, int(body["segment_duration"]))
+    if body.get("loop_minutes") is not None:
+        state["loop_minutes"] = max(0.0, float(body["loop_minutes"]))
+    if body.get("growing") is not None:
+        state["growing"] = _norm_growing(body["growing"])
+    if body.get("audio_layout") is not None:
+        state["audio_layout"] = _norm_layout(body["audio_layout"])
+    if body.get("audio_channels") is not None:
+        state["audio_channels"] = _norm_channels(body["audio_channels"])
+    if body.get("name_template"):
+        state["name_template"] = str(body["name_template"])
+    if body.get("tc_source") in ("zero", "anc", "ptp"):
+        state["tc_source"] = body["tc_source"]
+    if body.get("folder") is not None:
+        state["folder"] = _norm_folder(body["folder"])
+    if body.get("preset") is not None:
+        state["preset"] = str(body["preset"])[:60]
+    return [k for k in SETTING_KEYS + ("name_template", "preset") if state.get(k) != before.get(k)]
+
+
+def _settings_path():
+    # /var/lib/bobi = volume d'état persistant (manifeste state_volume) : le rootfs est recréé à
+    # chaque déploiement. Absent (conteneur plus ancien) → pas de persistance locale, la
+    # configuration déployée (deploy_config) reste la référence.
+    d = "/var/lib/bobi"
+    try:
+        if os.path.isdir(d) and os.access(d, os.W_OK):
+            return os.path.join(d, "recorder_settings.json")
+    except Exception:
+        pass
+    return None
+
+
+def _save_settings():
+    p = _settings_path()
+    if not p:
+        return
+    try:
+        with state_lock:
+            doc = {{k: state.get(k) for k in SETTING_KEYS + ("name_template", "preset")}}
+        tmp = p + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(doc, f)
+        os.replace(tmp, p)
+    except Exception as e:
+        log("réglages non persistés : %s" % e, "warning")
+
+
+def _load_settings():
+    p = _settings_path()
+    if not p or not os.path.isfile(p):
+        return
+    try:
+        with open(p) as f:
+            doc = json.load(f)
+        with state_lock:
+            _apply_settings(doc if isinstance(doc, dict) else {{}})
+        log("réglages rechargés depuis %s" % p, "info")
+    except Exception as e:
+        log("réglages illisibles (%s) : défauts du déploiement" % e, "warning")
+
 metrics_lock = threading.Lock()
 metrics = {{"recording": False, "plugin_version": PLUGIN_VERSION, "fps": 0.0,
             "record_error": "",     # dernier arrêt ANORMAL d'ffmpeg (vide = aucun)
@@ -480,6 +571,15 @@ def _read_anc_tc(name, fps):
 
 
 _MEDIA_EXTS = (".mp4", ".mkv", ".mov", ".mxf")
+
+
+def _free_bytes():
+    """Espace libre du volume média (None si illisible) — affiché pour ne pas découvrir un disque
+    plein au milieu d'un enregistrement."""
+    try:
+        return shutil.disk_usage(MEDIA_ROOT).free
+    except Exception:
+        return None
 
 
 def _make_filename(tpl, counter, profile_name, growing=""):
@@ -1434,7 +1534,8 @@ def _loop_save(sess, minutes):
 
 def _start_record(profile_name=None, name_tpl=None, seg_s=None, tc_source=None):
     with state_lock:
-        sess = _Session(profile_name or state["profile"], name_tpl or state["name_template"],
+        sess = _Session(profile_name or state["profile"],
+                        _effective_tpl(state.get("folder"), name_tpl or state["name_template"]),
                         state["segment_duration"] if seg_s is None else seg_s,
                         tc_source or state.get("tc_source") or "zero",
                         loop_s=int(float(state.get("loop_minutes") or 0) * 60),
@@ -1591,6 +1692,9 @@ class ControlHandler(BaseHTTPRequestHandler):
                 "tc_source":        s.get("tc_source", "zero"),
                 "anc_shm":          s.get("anc_shm", ""),
                 "media_root":       MEDIA_ROOT,
+                "folder":           s.get("folder", ""),
+                "preset":           s.get("preset", ""),
+                "free_bytes":       _free_bytes(),
                 "log_level":        LOG_LEVEL,   # lisible en condition de macro
                 "plugin_version":   PLUGIN_VERSION,
             }})
@@ -1645,22 +1749,7 @@ class ControlHandler(BaseHTTPRequestHandler):
             if rec["sess"] is not None:
                 self._reply(200, {{"ok": True, "already": True}}); return
             with state_lock:
-                if body.get("profile") in PROFILES:
-                    state["profile"] = body["profile"]
-                if body.get("segment_duration") is not None:
-                    state["segment_duration"] = int(body["segment_duration"])
-                if body.get("loop_minutes") is not None:
-                    state["loop_minutes"] = max(0.0, float(body["loop_minutes"]))
-                if body.get("growing") is not None:
-                    state["growing"] = _norm_growing(body["growing"])
-                if body.get("audio_layout") is not None:
-                    state["audio_layout"] = _norm_layout(body["audio_layout"])
-                if body.get("audio_channels") is not None:
-                    state["audio_channels"] = _norm_channels(body["audio_channels"])
-                if body.get("name_template"):
-                    state["name_template"] = str(body["name_template"])
-                if body.get("tc_source") in ("zero", "anc", "ptp"):
-                    state["tc_source"] = body["tc_source"]
+                _apply_settings(body)
                 state["clip_counter"] = 0
             sess, err = _start_record()
             if sess is None:
@@ -1672,6 +1761,20 @@ class ControlHandler(BaseHTTPRequestHandler):
                 time.sleep(0.01)
             self._reply(200, {{"ok": True, "file": sess.seg.path if sess.seg else "",
                                "error": sess.err}})
+        elif self.path == "/config":
+            # Réglages SANS lancer d'enregistrement (préréglage, dossier, nom du prochain fichier).
+            # Pris en compte au prochain /start ; un enregistrement en cours garde les siens.
+            try:
+                with state_lock:
+                    changed = _apply_settings(body)
+                    out = {{k: state.get(k) for k in SETTING_KEYS + ("name_template", "preset")}}
+            except (TypeError, ValueError) as e:
+                self._reply(400, {{"ok": False, "error": "réglage invalide : %s" % e}}); return
+            _save_settings()
+            if changed:
+                log("réglages modifiés : %s" % ", ".join(changed), "info")
+            self._reply(200, {{"ok": True, "changed": changed, "settings": out,
+                               "pending": bool(rec["sess"] is not None)}})
         elif self.path == "/stop":
             _stop_record()
             self._reply(200, {{"ok": True}})
@@ -1728,10 +1831,11 @@ class ControlHandler(BaseHTTPRequestHandler):
 
 try: os.makedirs(MEDIA_ROOT, exist_ok=True)
 except Exception: pass
+_load_settings()
 
 # Au démarrage : segments de boucle d'une session précédente sortis de leur fenêtre (cf. _loop_orphans).
 # Dossiers connus d'ici : la racine, celui du modèle de nom configuré, celui des clips Avid.
-threading.Thread(target=lambda: _loop_orphans(["", os.path.dirname(_make_filename(NAME_TEMPLATE, 0, DEFAULT_PROFILE)),
+threading.Thread(target=lambda: _loop_orphans(["", os.path.dirname(_make_filename(_effective_tpl(state.get("folder"), state["name_template"]), 0, state["profile"])),
                                                 _avid_dir()]), daemon=True, name="loop-orphans").start()
 threading.Thread(target=lambda: HTTPServer(("0.0.0.0", 8080), MetricsHandler).serve_forever(), daemon=True).start()
 threading.Thread(target=lambda: HTTPServer(("0.0.0.0", 8082), ControlHandler).serve_forever(), daemon=True).start()

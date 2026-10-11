@@ -465,3 +465,63 @@
 }
 
 .rc-loop-save { margin-top: 6px; }
+
+/* ── Version allégée : exploitation + fenêtres + vue d'ensemble ─────────────────────────── */
+.rc-ctl [hidden] { display: none !important; }
+
+.rc-tabs { display: flex; gap: 2px; padding: 6px 16px 0; border-bottom: 1px solid var(--border); }
+.rc-tab {
+  padding: 6px 14px; background: transparent; border: 1px solid transparent; border-bottom: none;
+  border-radius: 4px 4px 0 0; color: var(--text-muted); font-size: 0.85em; cursor: pointer;
+}
+.rc-tab.active { color: var(--text); background: var(--bg-elev); border-color: var(--border); }
+
+.rc-oper { display: flex; flex-direction: column; gap: 0; border-bottom: 1px solid var(--border); }
+.rc-oper-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 16px; }
+.rc-oper-row + .rc-oper-row { border-top: 1px solid var(--border); }
+.rc-name-wrap { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 260px; font-size: 0.82em; color: var(--text-muted); }
+.rc-name {
+  flex: 1; min-width: 160px; padding: 6px 10px; font-size: 1.05em; font-weight: 600;
+  background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 4px;
+}
+.rc-free { font-size: 0.82em; color: var(--text-muted); }
+.rc-source-aud { font-size: 0.8em; color: var(--text-muted); }
+.rc-presetline .rc-summary { font-size: 0.8em; color: var(--text-muted); flex: 1; }
+.rc-preset-mod {
+  font-size: 0.72em; padding: 1px 7px; border-radius: 9px; font-weight: 600; letter-spacing: 0.3px;
+  background: oklch(0.75 0.14 75 / 0.15); color: oklch(0.72 0.14 75); border: 1px solid oklch(0.75 0.14 75 / 0.4);
+}
+
+/* Fenêtres */
+.rc-dlg { padding: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-elev, var(--bg)); color: var(--text);
+  width: min(920px, 94vw); max-height: 90vh; }
+.rc-dlg::backdrop { background: rgba(0, 0, 0, 0.55); }
+.rc-dlg[open] { display: flex; flex-direction: column; }
+.rc-dlg-hd { display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--border); }
+.rc-dlg-body { overflow-y: auto; flex: 1; }
+.rc-dlg-ft { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--border); }
+.rc-dlg-note { flex: 1; font-size: 0.8em; color: var(--text-muted); }
+.rc-primary { border-color: var(--rc-rec-border); color: var(--text); font-weight: 600; }
+.rc-presetbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--bg); }
+.rc-presetbar select, .rc-presetbar input, .rc-folder, .rc-tc, .rc-bulk select, .rc-bulk input[type=text], .rc-bulk-folder, .rc-form input, .rc-form select, .rc-form textarea, .rc-row-name {
+  padding: 5px 8px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 4px; font-size: 0.85em;
+}
+.rc-p-sep { width: 1px; align-self: stretch; background: var(--border); }
+.rc-p-import { cursor: pointer; }
+a.btn-ghost { text-decoration: none; display: inline-block; }
+.rc-form { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; }
+.rc-form label { display: flex; flex-direction: column; gap: 3px; font-size: 0.8em; color: var(--text-muted); }
+.rc-c-plan { display: flex; flex-direction: column; gap: 3px; font-size: 0.82em; max-height: 180px; overflow-y: auto; }
+.rc-c-line { display: flex; gap: 12px; }
+
+/* Vue d'ensemble */
+.rc-bulk { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--border); }
+.rc-bulk-n { font-size: 0.8em; color: var(--text-muted); min-width: 100px; }
+.rc-tbl-wrap { overflow-x: auto; }
+.rc-tbl { width: 100%; border-collapse: collapse; font-size: 0.85em; }
+.rc-tbl th { text-align: left; font-size: 0.72em; letter-spacing: 1px; text-transform: uppercase; color: var(--text-muted); padding: 6px 10px; border-bottom: 1px solid var(--border); }
+.rc-tbl td { padding: 6px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.rc-row-name { width: 100%; min-width: 180px; }
+.rc-row-rec { background: var(--rc-rec-soft); }
+.rc-row-recdot { color: var(--rc-rec); font-weight: 700; }
+.rc-tbl-empty { padding: 20px 16px; color: var(--text-muted); }

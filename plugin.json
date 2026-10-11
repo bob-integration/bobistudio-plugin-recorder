@@ -9,7 +9,7 @@
     "class": "mode-media",
     "oklch": "0.78 0.04 230"
   },
-  "version": "0.22.1",
+  "version": "0.23.0",
   "description": "Enregistre un flux MXL vers un fichier. Profils codec (proxy/mezzanine/archive/ProRes/DNxHD), N flux audio indépendants, piste timecode (0, ST 2110-40, ou horloge PTP), fichier lisible pendant l'enregistrement (MOV fragmenté ou MXF growing), segmentation automatique, boucle et nommage par template.",
   "nav": {
     "section": "medias",
@@ -36,7 +36,9 @@
     "tc_source": "zero",
     "anc_shm": "",
     "log_level": "info",
-    "growing": ""
+    "growing": "",
+    "audio_layout": "multi",
+    "audio_channels": 8
   },
   "config_schema": [
     {
@@ -46,6 +48,34 @@
       "min": 0,
       "max": 8,
       "default": 1
+    },
+    {
+      "key": "audio_layout",
+      "label": "Disposition des pistes audio",
+      "type": "select",
+      "default": "multi",
+      "options": [
+        {
+          "value": "multi",
+          "label": "Multicanal (une piste par entrée)"
+        },
+        {
+          "value": "stereo",
+          "label": "Paires stéréo"
+        },
+        {
+          "value": "mono",
+          "label": "Mono (une piste par canal)"
+        }
+      ]
+    },
+    {
+      "key": "audio_channels",
+      "label": "Canaux utilisés par entrée",
+      "type": "number",
+      "min": 1,
+      "max": 8,
+      "default": 8
     },
     {
       "key": "log_level",
@@ -155,6 +185,30 @@
               "label": "Avid OP-Atom growing (DNxHD)"
             }
           ]
+        },
+        {
+          "key": "audio_layout",
+          "label": "Disposition audio",
+          "type": "text",
+          "options": [
+            {
+              "value": "multi",
+              "label": "Multicanal"
+            },
+            {
+              "value": "stereo",
+              "label": "Stéréo"
+            },
+            {
+              "value": "mono",
+              "label": "Mono"
+            }
+          ]
+        },
+        {
+          "key": "audio_channels",
+          "label": "Canaux par entrée (1-8)",
+          "type": "number"
         }
       ],
       "feedback": {
@@ -265,6 +319,20 @@
       "endpoint": "/status",
       "path": "growing",
       "type": "text"
+    },
+    {
+      "id": "audio_layout",
+      "label": "Disposition audio",
+      "endpoint": "/status",
+      "path": "audio_layout",
+      "type": "text"
+    },
+    {
+      "id": "audio_channels",
+      "label": "Canaux audio par entrée",
+      "endpoint": "/status",
+      "path": "audio_channels",
+      "type": "number"
     }
   ],
   "param_tree": {

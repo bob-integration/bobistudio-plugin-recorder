@@ -75,6 +75,7 @@ window.MXLPlugins["recorder"] = {
       return ['mov', 'mxf'];
     }
     function syncGrowing() {
+      if (typeof syncAudio === 'function') try { syncAudio(); } catch (e) {}
       const ok = growAllowed(_profile);
       // Le profil change et n'admet plus le format choisi : on garde l'INTENTION (un fichier
       // lisible en cours) dans le format que ce profil permet, et on le dit.
@@ -93,6 +94,22 @@ window.MXLPlugins["recorder"] = {
       if (n) n.textContent = note;
     }
     function setGrowing(val) { _growing = val || ''; syncGrowing(); }
+
+    // ── Pistes audio : disposition + canaux utilisés par entrée ──────────
+    let _alay = 'multi', _ach = 8, _ain = 1;
+    function syncAudio() {
+      el.querySelectorAll('.rc-alay-btn').forEach(b => b.classList.toggle('active', b.dataset.val === _alay));
+      const sel = el.querySelector('.rc-ach'); if (sel) sel.value = String(_ach);
+      // Aperçu des pistes du fichier (Avid : toujours mono).
+      const lay = _growing === 'avid' ? 'mono' : _alay;
+      const per = lay === 'mono' ? _ach : lay === 'stereo' ? Math.ceil(_ach / 2) : 1;
+      const n = el.querySelector('.rc-atracks');
+      if (n) n.textContent = T('plugin.recorder.audio_tracks_n', '{n} piste(s) dans le fichier').replace('{n}', per * _ain)
+        + (_growing === 'avid' ? ' · ' + T('plugin.recorder.audio_avid_mono', 'Avid : mono') : '');
+    }
+    el.querySelectorAll('.rc-alay-btn').forEach(b => { b.onclick = () => { _alay = b.dataset.val; syncAudio(); }; });
+    const _achSel = el.querySelector('.rc-ach');
+    if (_achSel) _achSel.onchange = () => { _ach = parseInt(_achSel.value, 10) || 8; syncAudio(); };
     el.querySelectorAll('.rc-grow-btn').forEach(b => { b.onclick = () => setGrowing(b.dataset.val); });
     el.querySelectorAll('.rc-profile-btn').forEach(b => {
       b.onclick = () => setProfile(b.dataset.val);
@@ -188,6 +205,7 @@ window.MXLPlugins["recorder"] = {
         if (!rec && !_initialSyncDone) {
           if (s.growing_allowed) _growAllowed = s.growing_allowed;
           _growing = s.growing || '';
+          _alay = s.audio_layout || 'multi'; _ach = s.audio_channels || 8;
           if (s.profile) setProfile(s.profile); else syncGrowing();
           const segVal = String(s.segment_duration || 0);
           if (['0','600','1800','3600'].includes(segVal)) setSeg(segVal);
@@ -208,6 +226,7 @@ window.MXLPlugins["recorder"] = {
           sv ? `${sv.width}×${sv.height} · ${sv.fps} fps · 4:${sv.chroma}` : ''
         );
         // Flux audio dynamiques
+        _ain = (s.source_audios || []).length || 0; syncAudio();
         const audios = s.source_audios ||
           (s.source_audio ? [s.source_audio] : [{shm: s.audio_shm||'', channels: 8, sample_rate: 48000, track: 1}]);
         const audioContainer = el.querySelector('.rc-sources-audio');
@@ -241,6 +260,8 @@ window.MXLPlugins["recorder"] = {
         segment_duration: _seg,
         loop_minutes:     _loop,
         growing:          _growing,
+        audio_layout:     _alay,
+        audio_channels:   _ach,
         name_template:    $('.rc-tpl').value.trim() || 'rec_%date%_%heure%',
       };
     }

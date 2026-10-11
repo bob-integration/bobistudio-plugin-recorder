@@ -31,6 +31,10 @@ Ce qui manque est **remplacé, jamais sauté** — et affiché sous le transport
 - source audio absente → silence (**secondes de silence** par piste) ;
 - encodeur trop lent → trames entières jetées (**trames jetées**) ; le fichier raccourcit mais reste calé.
 
+## Pistes audio
+
+Chaque entrée audio porte 8 canaux. **Pistes audio** choisit comment ils sont rangés dans le fichier : **Multicanal** (une piste par entrée, défaut), **Stéréo** (paires 1-2, 3-4… ; un canal seul reste mono si leur nombre est impair) ou **Mono** (une piste par canal). **Canaux par entrée** limite l'enregistrement aux N premiers canaux (1 à 8). L'aperçu indique le nombre de pistes du fichier. Même réglage pour tous les conteneurs (MOV, MP4, MKV, MXF) ; le format **Avid** est toujours en mono. Réglable aussi au démarrage par macro (`audio_layout`, `audio_channels`).
+
 ## Segmentation et nouveau clip
 
 Découper l'enregistrement en fichiers de durée fixe : 10 min, 30 min, 1h, ou désactivé. Le changement de fichier se fait sur une **frontière de trame**, sans trou : mis bout à bout, les fichiers forment un flux continu, et le timecode de chacun suit celui du précédent.
@@ -41,7 +45,7 @@ Découper l'enregistrement en fichiers de durée fixe : 10 min, 30 min, 1h, ou d
 
 **Boucle** ne garde que les N dernières minutes : l'enregistrement est découpé automatiquement et les fichiers qui sortent de la fenêtre sont effacés. **Sauvegarder la boucle** clôt le fichier en cours (sans trou) et déplace les fichiers de la fenêtre dans un dossier daté `boucle_…` : ils ne seront plus effacés. Utile pour revenir sur un événement après coup.
 
-> La rétention ne suit que la session en cours : après un redémarrage du recorder, les fichiers d'une boucle précédente restent sur le disque.
+> La rétention vaut aussi après un redémarrage du recorder : les segments d'une boucle précédente sortis de leur fenêtre sont supprimés au redémarrage et à chaque nouveau segment. Seuls ceux de CE recorder (sidecar), dans les dossiers où il écrit ; une boucle sauvegardée n'est jamais touchée.
 
 ## Lisible pendant l'enregistrement
 

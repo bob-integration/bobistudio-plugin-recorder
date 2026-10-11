@@ -1,7 +1,14 @@
 {
-  "version": "0.22.1",
+  "version": "0.23.0",
   "date": "2026-10-11",
   "changes": {
+    "★ Disposition des pistes audio ; la boucle survit aux redémarrages (0.23.0)": [
+      "★ Pistes audio réglables, pour TOUS les conteneurs : `audio_layout` = multi (une piste par entrée, défaut) | stereo (paires 1-2, 3-4… ; canal impair en mono) | mono (une piste par canal), sur les `audio_channels` premiers canaux de chaque entrée (1 à 8). Interface (section « Pistes audio », aperçu du nombre de pistes), /start, config et action de macro ; état publié. ffmpeg : une branche `pan` par piste (asplit quand une entrée sert plusieurs pistes) ; bmx : `--track-map` (option GÉNÉRALE, avant les entrées — placée après, raw2bmx refusait de démarrer). Avid : toujours mono.",
+      "⚠ Changement : le MXF écrit par bmx (0.21) rangeait l'audio en pistes MONO ; il suit désormais le réglage, défaut multicanal comme les autres conteneurs. Choisir « Mono » pour retrouver l'ancien rangement.",
+      "Agencements AAC standard (3.0, 4.0, 5.0, 5.1, 6.1, 7.1) : avec « 3c », l'AAC sortait l'audio 20,7 ms en retard. Mesuré le 2026-10-11, 10 s, 1080p50, 2 entrées : proxy multi/3, mezzanine multi/5 et mono/3, ProRes stéréo/4 et mono/2 (MOV), DNxHD MXF stéréo/4 et multi/8, Avid stéréo/4 (→ 8 fichiers mono), FFV1 et DNxHR MXF — 502 trames, audio 10,04 s, A/V 0,0 ms partout.",
+      "★ Boucle : la rétention ne connaissait que la session en cours — après un redémarrage, les segments de la boucle précédente restaient sur le disque pour toujours. Le sidecar d'un segment de boucle porte sa fenêtre et le recorder (`<loop window=… recorder=…>`) ; au démarrage et à chaque fermeture de segment, ceux de CE recorder sortis de leur fenêtre sont supprimés, dans les dossiers où il écrit, sans descendre (une boucle sauvegardée n'est jamais touchée). Vérifié : segments d'une session arrêtée supprimés au redémarrage, boucle sauvegardée intacte ; épargnés : fichier sans boucle, segment d'un autre recorder, segment encore dans sa fenêtre.",
+      "Boucle + fichier lisible en cours : vérifié en MOV (ProRes HQ) et MXF bmx (DNxHD SQ) — segments de 500 trames, sauvegarde continue (flashs à 1000 ms)."
+    ],
     "Sidecar : cadence exacte (0.22.1)": [
       "Le sidecar porte `rate=\"num/den\"` à côté de `fps` (entier) : le player en a besoin pour dater les images d'un clip Avid qu'il lit sans démuxeur (30000/1001 n'est pas 30)."
     ],

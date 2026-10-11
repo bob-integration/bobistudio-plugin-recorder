@@ -138,6 +138,23 @@
     </div>
 
     <div class="rc-section">
+      <div class="rc-section-hd" data-i18n="plugin.recorder.audio_tracks">Pistes audio</div>
+      <div class="rc-section-body">
+        <div class="rc-seg-group" role="group" data-i18n-aria="plugin.recorder.audio_layout_aria" aria-label="Disposition des pistes audio">
+          <button class="rc-alay-btn" data-val="multi" data-i18n="plugin.recorder.audio_multi" data-i18n-title="plugin.recorder.audio_multi_tip" title="Une piste par entrée audio, avec tous ses canaux">Multicanal</button>
+          <button class="rc-alay-btn" data-val="stereo" data-i18n="plugin.recorder.audio_stereo" data-i18n-title="plugin.recorder.audio_stereo_tip" title="Paires stéréo : canaux 1-2, 3-4… de chaque entrée">Stéréo</button>
+          <button class="rc-alay-btn" data-val="mono" data-i18n="plugin.recorder.audio_mono" data-i18n-title="plugin.recorder.audio_mono_tip" title="Une piste mono par canal">Mono</button>
+        </div>
+        <label class="rc-ach-wrap"><span data-i18n="plugin.recorder.audio_channels">Canaux par entrée</span>
+          <select class="rc-ach">
+            <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option>
+            <option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8" selected>8</option>
+          </select></label>
+        <span class="rc-atracks"></span>
+      </div>
+    </div>
+
+    <div class="rc-section">
       <div class="rc-section-hd" data-i18n="plugin.recorder.seg">Segmentation</div>
       <div class="rc-section-body">
         <div class="rc-seg-group" role="group" data-i18n-aria="plugin.recorder.seg_aria" aria-label="Durée des segments">

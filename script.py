@@ -92,6 +92,41 @@ A_CHANNELS    = 8
 # 0 = fichier SANS audio (avant 0.18.0, `or 1` changeait 0 en 1 : une piste de silence 8 canaux).
 _ac = CONFIG.get("audio_count")
 AUDIO_COUNT = max(0, min(8, int(_ac))) if _ac not in (None, "") else 1
+
+# ─── DISPOSITION DES PISTES AUDIO ─────────────────────────────────────────────────────────────
+# Chaque entrée audio est un flux MXL de 8 canaux. Jusqu'en 0.22, chacune devenait UNE piste de
+# 8 canaux (ffmpeg) — ou 8 pistes mono (MXF par bmx) : deux dispositions selon le conteneur, aucune
+# réglable. Désormais, pour tous les conteneurs : `audio_layout` = multi (une piste par entrée,
+# défaut, comportement d'avant pour ffmpeg) | stereo (paires 1-2, 3-4… ; un canal seul en mono si
+# le nombre est impair) | mono (une piste par canal), sur les `audio_channels` PREMIERS canaux de
+# chaque entrée (1 à 8). Avid : toujours mono (l'OP-Atom d'Avid n'a que des pistes mono).
+AUDIO_LAYOUTS = ("multi", "stereo", "mono")
+
+
+def _norm_layout(v):
+    v = str(v or "").strip().lower()
+    return v if v in AUDIO_LAYOUTS else "multi"
+
+
+def _norm_channels(v):
+    try:
+        return max(1, min(A_CHANNELS, int(v)))
+    except (TypeError, ValueError):
+        return A_CHANNELS
+
+
+def _audio_tracks(layout, nch):
+    """[(entrée 0-based, [canaux 0-based])] dans l'ordre des pistes du fichier."""
+    out = []
+    chs = list(range(nch))
+    for i in range(AUDIO_COUNT):
+        if layout == "mono":
+            out += [(i, [c]) for c in chs]
+        elif layout == "stereo":
+            out += [(i, chs[k:k + 2]) for k in range(0, nch, 2)]
+        else:
+            out.append((i, chs))
+    return out
 def _fifo_paths(counter):
     """Tubes audio PROPRES à un fichier : à la segmentation, le fichier suivant démarre pendant
     que le précédent se finalise — des chemins partagés seraient recréés sous ses pieds."""
@@ -245,6 +280,8 @@ state = {{
     "tc_source":        TC_SOURCE,
     "loop_minutes":     float(CONFIG.get("loop_minutes") or 0),   # 0 = pas de boucle
     "growing":          _norm_growing(CONFIG.get("growing")),       # "" | mov | mxf | avid
+    "audio_layout":     _norm_layout(CONFIG.get("audio_layout")),   # multi | stereo | mono
+    "audio_channels":   _norm_channels(CONFIG.get("audio_channels") or A_CHANNELS),
     "anc_shm":          (CONFIG.get("anc_shm") or "").strip(),
     "fmt":              None,   # format injecté via POST /input{{format:...}} par l'orchestrateur
 }}
@@ -471,7 +508,8 @@ def _make_filename(tpl, counter, profile_name, growing=""):
     return name
 
 
-def _write_sidecar(out, prof, started, start_tc, tc_src, lyt, dur, status="closed", growing=""):
+def _write_sidecar(out, prof, started, start_tc, tc_src, lyt, dur, status="closed", growing="", audio="",
+                   loop_s=0):
     """Écrit un sidecar <fichier>.xml portant les métadonnées du média. `dur` = durée du FICHIER
     (trames écrites / cadence), pas le temps écoulé : un arrêt qui se finalise lentement ne
     l'allonge pas.
@@ -497,6 +535,7 @@ def _write_sidecar(out, prof, started, start_tc, tc_src, lyt, dur, status="close
             '  <profile>%s</profile>\n'
             '  <format width="%d" height="%d" fps="%d" rate="%d/%d" scan="%s" chroma="%s" bit_depth="%d" codec="%s"/>\n'
             '  <timecode source="%s" present="true" start="%s"/>\n'
+            '%s%s'
             '</media>\n'
             % (esc(os.path.basename(out)), esc(HOSTNAME), esc(created), dur, esc(status), esc(growing),
                esc(str(prof)),
@@ -504,7 +543,8 @@ def _write_sidecar(out, prof, started, start_tc, tc_src, lyt, dur, status="close
                ("interlaced_" + lyt["field_order"]) if lyt["interlaced"] else "progressive",
                esc(lyt["chroma"]), lyt["bit_depth"],
                esc(str(p.get("codec") or "")),
-               esc(str(tc_src or "zero")), esc(str(start_tc or ""))))
+               esc(str(tc_src or "zero")), esc(str(start_tc or "")), audio,
+               ('  <loop window="%d" recorder="%s"/>\n' % (loop_s, esc(HOSTNAME))) if loop_s else ""))
         tmp = out + ".xml.tmp"
         with open(tmp, "w", encoding="utf-8") as xf:
             xf.write(xml)
@@ -544,7 +584,7 @@ def _finish_ffmpeg(p):
     except Exception: pass
 
 
-def _build_ffmpeg_cmd(out, profile_name, lyt, fifos, start_tc=None, growing="", video_only=False):
+def _build_ffmpeg_cmd(out, profile_name, lyt, fifos, start_tc=None, growing="", video_only=False, tracks=None):
     """`video_only` : chemin bmx — ffmpeg n'encode que la vidéo, en flux BRUT vers le tube `out`
     (pas de conteneur, pas d'audio) ; raw2bmx emballe."""
     p = PROFILES.get(profile_name) or PROFILES["proxy"]
@@ -590,9 +630,32 @@ def _build_ffmpeg_cmd(out, profile_name, lyt, fifos, start_tc=None, growing="", 
         # donc un seek en cours d'écriture tombe sur une image décodable.
         cmd += ["-g", str(max(1, lyt["frame_fps"]))]
     cmd += ["-map", "0:v"]
-    for i in range(AUDIO_COUNT):
-        cmd += ["-map", "%d:a" % (i + 1)]
-    if AUDIO_COUNT:
+    if tracks is None:
+        tracks = _audio_tracks("multi", A_CHANNELS)
+    if all(len(c) == A_CHANNELS for _i, c in tracks):
+        for i, _c in tracks:                       # entrée entière : pas de filtre
+            cmd += ["-map", "%d:a" % (i + 1)]
+    elif tracks:
+        # Une branche `pan` par piste ; une entrée qui sert plusieurs pistes passe par asplit (une
+        # étiquette de filtre ne se consomme qu'une fois).
+        per_in = collections.Counter(i for i, _c in tracks)
+        used = collections.Counter()
+        graph = []
+        for i, n in sorted(per_in.items()):
+            if n > 1:
+                graph.append("[%d:a]asplit=%d%s" % (i + 1, n, "".join("[s%d_%d]" % (i, k) for k in range(n))))
+        for t, (i, chs) in enumerate(tracks):
+            src = ("[s%d_%d]" % (i, used[i])) if per_in[i] > 1 else ("[%d:a]" % (i + 1))
+            used[i] += 1
+            # Agencements STANDARD : avec « 3c », l'AAC sortait l'audio 20,7 ms en retard (amorce non
+            # compensée, mesuré le 2026-10-11) ; ceux-ci sont ceux que connaissent AAC et les lecteurs.
+            lay = {{1: "mono", 2: "stereo", 3: "3.0", 4: "4.0", 5: "5.0", 6: "5.1", 7: "6.1",
+                   8: "7.1"}}.get(len(chs), "%dc" % len(chs))
+            graph.append("%span=%s|%s[a%d]" % (src, lay, "|".join("c%d=c%d" % (o, c) for o, c in enumerate(chs)), t))
+        cmd += ["-filter_complex", ";".join(graph)]
+        for t in range(len(tracks)):
+            cmd += ["-map", "[a%d]" % t]
+    if tracks:
         cmd += ["-c:a", p["audio_codec"]]
         if p["audio_bitrate"]:
             cmd += ["-b:a", p["audio_bitrate"]]
@@ -617,7 +680,7 @@ def _build_ffmpeg_cmd(out, profile_name, lyt, fifos, start_tc=None, growing="", 
     return cmd
 
 
-def _build_raw2bmx_cmd(out, profile_name, lyt, vfifo, afifos, start_tc, clip, avid=False):
+def _build_raw2bmx_cmd(out, profile_name, lyt, vfifo, afifos, start_tc, clip, avid=False, tracks=None):
     """`out` : le fichier (OP1a) ou, en Avid, le PRÉFIXE des fichiers OP-Atom."""
     num, den = lyt["frame_rate"]
     if avid:
@@ -628,6 +691,11 @@ def _build_raw2bmx_cmd(out, profile_name, lyt, vfifo, afifos, start_tc, clip, av
     cmd += ["-f", "%d/%d" % (num, den), "--clip", clip, "-o", out]
     if start_tc:
         cmd += ["-y", start_tc]
+    if afifos and tracks:
+        # Option GÉNÉRALE : avant les entrées (après, raw2bmx la refuse et ne démarre pas).
+        # Canaux numérotés à la suite sur toutes les entrées ; un canal non cité est écarté
+        # (vérifié avec bmx 1.6).
+        cmd += ["--track-map", ";".join(",".join(str(i * A_CHANNELS + c) for c in chs) for i, chs in tracks)]
     cmd += [_bmx_video_opt(profile_name), vfifo]
     for f in afifos:
         cmd += ["-q", "24", "--audio-chan", str(A_CHANNELS), "--pcm", f]
@@ -745,6 +813,7 @@ class _Segment:
         # MXF lisible en cours : bmx quand il sait emballer ce codec (cf. _mxf_writer).
         self.wrap = None
         self.avid = sess.growing == "avid"
+        self.tracks = _audio_tracks("mono" if self.avid else sess.audio_layout, sess.audio_channels)
         self.bmx = self.avid or (sess.growing == "mxf" and _mxf_writer(sess.profile) == "bmx")
         if self.bmx:
             self.vfifo = "/tmp/recorder_video_%d.raw" % counter
@@ -758,7 +827,7 @@ class _Segment:
             self.wrap = subprocess.Popen(
                 _build_raw2bmx_cmd(out, sess.profile, lyt, self.vfifo, self.fifos, self.tc,
                                    os.path.basename(out) if self.avid else os.path.splitext(os.path.basename(self.name))[0],
-                                   avid=self.avid),
+                                   avid=self.avid, tracks=self.tracks),
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             threading.Thread(target=_drain_ffmpeg_stderr, args=(self.wrap, "raw2bmx"), daemon=True).start()
             self.proc = subprocess.Popen(_build_ffmpeg_cmd(self.vfifo, sess.profile, lyt, [], video_only=True),
@@ -767,7 +836,7 @@ class _Segment:
             if sess.growing == "mxf" and _bmx_video_opt(sess.profile):
                 log("raw2bmx absent de l'image (bobi-media < 0.23) : MXF écrit par ffmpeg (index moins fréquent)", "warning")
             self.proc = subprocess.Popen(_build_ffmpeg_cmd(self.path, sess.profile, lyt, self.fifos, start_tc=self.tc,
-                                                           growing=sess.growing),
+                                                           growing=sess.growing, tracks=self.tracks),
                                          stdin=subprocess.PIPE, stderr=subprocess.PIPE)
         threading.Thread(target=_drain_ffmpeg_stderr, args=(self.proc,), daemon=True).start()
         self.pipes = [_PipeWriter(lambda: self.proc.stdin, "vidéo")]
@@ -784,9 +853,14 @@ class _Segment:
             "i" if lyt["interlaced"] else "p", lyt["chroma"], self.tc, self.path), "info")
 
     def _sidecar(self, status):
+        aud = ""
+        if self.tracks:
+            aud = '  <audio layout="%s" channels="%d" tracks="%s"/>\n' % (
+                "mono" if self.avid else self.sess.audio_layout, self.sess.audio_channels,
+                " ".join("+".join("%d.%d" % (i + 1, c + 1) for c in chs) for i, chs in self.tracks))
         _write_sidecar(self.path, self.sess.profile, self.started, self.tc, self.sess.tc_source,
                        self.sess.lyt, self.frames / self.sess.lyt["frame_fps_f"], status=status,
-                       growing=self.sess.growing)
+                       growing=self.sess.growing, audio=aud, loop_s=self.sess.loop_s)
 
     def _open_fifo(self, path):
         """Ouvre un fifo en écriture dès qu'ffmpeg l'a ouvert en lecture — et ABANDONNE s'il meurt
@@ -897,9 +971,11 @@ class _Segment:
 class _Session:
     """Un enregistrement : capture (fil 1) → file bornée → écriture/segmentation (fil 2)."""
 
-    def __init__(self, profile, tpl, seg_s, tc_source, loop_s=0, growing=""):
+    def __init__(self, profile, tpl, seg_s, tc_source, loop_s=0, growing="", audio_layout="multi",
+                 audio_channels=A_CHANNELS):
         self.profile = profile; self.tpl = tpl; self.tc_source = tc_source
         self.growing = growing
+        self.audio_layout = _norm_layout(audio_layout); self.audio_channels = _norm_channels(audio_channels)
         # BOUCLE : fenêtre glissante des `loop_s` dernières secondes, faite de segments (un
         # dixième de la fenêtre, entre 10 s et 5 min) dont les plus anciens sont supprimés.
         self.loop_s = max(0, int(loop_s or 0))
@@ -1166,6 +1242,66 @@ def _writer(sess):
 rec = {{"sess": None}}
 
 
+def _segment_files(path):
+    """Fichiers d'un segment à partir de son fichier principal (Avid : un par piste) + sidecar."""
+    if path.endswith(GROWING_EXT["avid"]):
+        pre = path[:-len(GROWING_EXT["avid"])]
+        d = os.path.dirname(pre)
+        try:
+            out = [os.path.join(d, f) for f in os.listdir(d)
+                   if f.startswith(os.path.basename(pre) + "_") and f.endswith(".mxf")]
+        except OSError:
+            out = [path]
+    else:
+        out = [path]
+    return out + [path + ".xml"]
+
+
+def _loop_orphans(dirs, keep=()):
+    """Segments de boucle d'une session PRÉCÉDENTE de ce recorder, sortis de leur fenêtre : supprimés.
+    La rétention ne connaissait que la session en cours — après un redémarrage, l'ancienne boucle
+    restait sur le disque pour toujours. Un segment est reconnu à son sidecar (`<loop window=…
+    recorder=<ce recorder>>`), sa fin à la date de ce sidecar (réécrit à la fermeture). Seuls les
+    dossiers où la boucle écrit sont parcourus, SANS descendre : une boucle sauvegardée (dossier
+    `boucle_…`) n'est jamais touchée. Un segment resté « recording » (recorder tué) compte aussi."""
+    import re as _re
+    now = time.time()
+    removed = 0
+    for d in set(dirs):
+        full = os.path.join(MEDIA_ROOT, d)
+        try:
+            names = os.listdir(full)
+        except OSError:
+            continue
+        for fn in names:
+            if not fn.endswith(".xml"):
+                continue
+            x = os.path.join(full, fn)
+            media = x[:-4]
+            if media in keep:
+                continue
+            try:
+                with open(x, "r", encoding="utf-8") as f:
+                    txt = f.read(4096)
+                end = os.path.getmtime(x)
+            except OSError:
+                continue
+            m = _re.search(r'<loop window="(\d+)" recorder="([^"]*)"', txt)
+            if not m or m.group(2) != HOSTNAME or end >= now - int(m.group(1)):
+                continue
+            for f in _segment_files(media):
+                try: os.remove(f)
+                except OSError: pass
+            removed += 1
+            log("boucle : %s supprimé (session précédente, hors fenêtre de %s s)" % (fn[:-4], m.group(1)), "info")
+    return removed
+
+
+def _loop_dirs(sess):
+    """Dossiers (relatifs à MEDIA_ROOT) où cette session écrit ses segments."""
+    return [os.path.dirname(_make_filename(sess.tpl, 0, sess.profile, sess.growing))]
+
+
 def _loop_retention(sess):
     """Supprime les segments CLOS sortis de la fenêtre de boucle (fin plus ancienne que la
     fenêtre). Seuls les fichiers de CETTE session sont concernés ; ceux qu'une sauvegarde a
@@ -1183,6 +1319,8 @@ def _loop_retention(sess):
             else:
                 keep.append(c)
         sess.closed = keep
+    cur = sess.seg.path if sess.seg is not None else ""
+    _loop_orphans(_loop_dirs(sess), keep=set(c["path"] for c in sess.closed) | set([cur]))
 
 
 def _loop_save(sess, minutes):
@@ -1229,7 +1367,8 @@ def _start_record(profile_name=None, name_tpl=None, seg_s=None, tc_source=None):
                         state["segment_duration"] if seg_s is None else seg_s,
                         tc_source or state.get("tc_source") or "zero",
                         loop_s=int(float(state.get("loop_minutes") or 0) * 60),
-                        growing=state.get("growing") or "")
+                        growing=state.get("growing") or "",
+                        audio_layout=state.get("audio_layout"), audio_channels=state.get("audio_channels"))
         vname = state["video_shm"]
     if sess.growing and sess.growing not in _growing_allowed(sess.profile):
         # Refus EXPLICITE plutôt qu'un fichier dans un autre format que celui demandé.
@@ -1367,6 +1506,11 @@ class ControlHandler(BaseHTTPRequestHandler):
                 "segment_duration": s["segment_duration"],
                 "loop_minutes":     s.get("loop_minutes", 0),
                 "growing":          s.get("growing", ""),
+                "audio_layout":     s.get("audio_layout", "multi"),
+                "audio_channels":   s.get("audio_channels", A_CHANNELS),
+                "audio_tracks":     ["+".join("%d.%d" % (i + 1, c + 1) for c in chs)
+                                     for i, chs in _audio_tracks(s.get("audio_layout", "multi"),
+                                                                 s.get("audio_channels", A_CHANNELS))],
                 "growing_allowed":  {{k: list(_growing_allowed(k)) for k in PROFILES}},
                 "mxf_writer":       {{k: _mxf_writer(k) for k in PROFILES if "mxf" in _growing_allowed(k)}},
                 "loop_files":       len(rec["sess"].closed) if rec["sess"] is not None else 0,
@@ -1438,6 +1582,10 @@ class ControlHandler(BaseHTTPRequestHandler):
                     state["loop_minutes"] = max(0.0, float(body["loop_minutes"]))
                 if body.get("growing") is not None:
                     state["growing"] = _norm_growing(body["growing"])
+                if body.get("audio_layout") is not None:
+                    state["audio_layout"] = _norm_layout(body["audio_layout"])
+                if body.get("audio_channels") is not None:
+                    state["audio_channels"] = _norm_channels(body["audio_channels"])
                 if body.get("name_template"):
                     state["name_template"] = str(body["name_template"])
                 if body.get("tc_source") in ("zero", "anc", "ptp"):
@@ -1510,6 +1658,10 @@ class ControlHandler(BaseHTTPRequestHandler):
 try: os.makedirs(MEDIA_ROOT, exist_ok=True)
 except Exception: pass
 
+# Au démarrage : segments de boucle d'une session précédente sortis de leur fenêtre (cf. _loop_orphans).
+# Dossiers connus d'ici : la racine, celui du modèle de nom configuré, celui des clips Avid.
+threading.Thread(target=lambda: _loop_orphans(["", os.path.dirname(_make_filename(NAME_TEMPLATE, 0, DEFAULT_PROFILE)),
+                                                _avid_dir()]), daemon=True, name="loop-orphans").start()
 threading.Thread(target=lambda: HTTPServer(("0.0.0.0", 8080), MetricsHandler).serve_forever(), daemon=True).start()
 threading.Thread(target=lambda: HTTPServer(("0.0.0.0", 8082), ControlHandler).serve_forever(), daemon=True).start()
 

@@ -89,7 +89,9 @@ A_SAMPLE_RATE = 48000
 A_CHANNELS    = 8
 # Audio : flux MXL float32 (bobimxl.AudioReader) → ffmpeg -f f32le, 8 canaux par piste.
 
-AUDIO_COUNT = max(1, min(8, int(CONFIG.get("audio_count") or 1)))
+# 0 = fichier SANS audio (avant 0.18.0, `or 1` changeait 0 en 1 : une piste de silence 8 canaux).
+_ac = CONFIG.get("audio_count")
+AUDIO_COUNT = max(0, min(8, int(_ac))) if _ac not in (None, "") else 1
 def _fifo_paths(counter):
     """Tubes audio PROPRES à un fichier : à la segmentation, le fichier suivant démarre pendant
     que le précédent se finalise — des chemins partagés seraient recréés sous ses pieds."""
@@ -462,9 +464,10 @@ def _build_ffmpeg_cmd(out, profile_name, lyt, fifos, start_tc=None):
     cmd += ["-map", "0:v"]
     for i in range(AUDIO_COUNT):
         cmd += ["-map", "%d:a" % (i + 1)]
-    cmd += ["-c:a", p["audio_codec"]]
-    if p["audio_bitrate"]:
-        cmd += ["-b:a", p["audio_bitrate"]]
+    if AUDIO_COUNT:
+        cmd += ["-c:a", p["audio_codec"]]
+        if p["audio_bitrate"]:
+            cmd += ["-b:a", p["audio_bitrate"]]
     if start_tc:
         cmd += ["-timecode", start_tc]
     cmd.append(out)

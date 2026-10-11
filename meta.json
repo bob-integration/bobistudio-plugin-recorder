@@ -1,7 +1,11 @@
 {
-  "version": "0.24.0",
+  "version": "0.25.0",
   "date": "2026-10-11",
   "changes": {
+    "★ Clips dans la base des médias, bibliothèque commune (0.25.0)": [
+      "★ Chaque fichier enregistré porte son identité dans son sidecar (`<media id=… origin=\"recorder\">`), tirée à la première écriture et gardée pour toutes les réécritures : la base des médias l'importe d'elle-même, dès le début de l'enregistrement (les tampons de boucle non sauvegardés exceptés). Le producteur (ce recorder) est retenu.",
+      "★ La bibliothèque devient la bibliothèque commune, ouverte sur les clips de ce recorder (filtre « Producteur », à retirer pour toute la base) ; suppression d'un clip par la fiche « Infos ». Démarrer / arrêter un enregistrement ou sauvegarder une boucle demande l'analyse du nœud : le clip apparaît sans attendre l'analyse périodique."
+    ],
     "★ Reprise rapide après le redémarrage d'une source (0.24.0)": [
       "★ Une source qui redémarre recrée son flux ; le lecteur resté sur l'ancien ne voit plus rien. La garde générique de bobimxl rouvre après 5 s sans écriture et ne passe sur une Instance dédiée qu'au 2e essai : reprise ~6 s en vidéo, ~12 s en audio. Le recorder, qui sait quand une donnée MANQUE à l'échéance de sa trame, rouvre désormais lui-même au bout d'1 s, directement sur une Instance dédiée, et réessaie chaque seconde tant que le flux n'existe pas ; « lecteur rouvert » et « source revenue » au journal. Mesuré le 2026-10-11 (script avsync arrêté puis relancé, ~1,5 s de coupure) : 102 trames répétées (2,0 s) au lieu de 289, 1,66 s de silence au lieu de ~12 s, aucune trame jetée, A/V 0,0 ms après la reprise sur les deux pistes, fichier continu.",
       "★★ CORRIGÉ en passant : une lecture en échec (lecteur sans flux, source en cours de redémarrage) rendait la main AUSSITÔT au lieu d'attendre l'échéance de sa trame — la capture tournait à vide, loin devant le temps réel, et ne retrouvait plus la source revenue (premier essai : 35 130 trames répétées et 34 672 jetées en 35 s). Une lecture en échec attend désormais l'échéance : la capture ne devance jamais l'horloge.",

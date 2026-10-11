@@ -168,6 +168,7 @@ window.MXLPlugins["recorder"] = {
         const s = await (await api('/status')).json();
         lastStatus = s;
         const rec = !!s.recording;
+        scanAfterTransition(rec);
 
         // Classe d'état sur le root
         el.dataset.rec = rec ? 'true' : 'false';
@@ -300,7 +301,9 @@ window.MXLPlugins["recorder"] = {
       if (!r.ok || !j.ok) { toast(j.error || T('plugin.recorder.loop_none','Pas de boucle en cours'), 'warning'); return; }
       toast(T('plugin.recorder.loop_saved','{n} fichier(s) sauvegardé(s) dans {folder}')
         .replace('{n}', (j.files || []).length).replace('{folder}', j.folder), 'info');
-      loadClips();
+      // Boucle sauvegardée : ses segments (dossier boucle_…) entrent dans la base à l'analyse.
+      try { await fetch('/api/media/scan', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({vmid})}); } catch (_) {}
+      setTimeout(() => ml.reload(), 4000);
     };
 
     $('.rc-monitor').onclick = () => {
@@ -311,56 +314,31 @@ window.MXLPlugins["recorder"] = {
       else toast('Moniteur indisponible', 'warning');
     };
 
-    // ── Bibliothèque ─────────────────────────────────────────────────────
-    async function loadClips() {
-      const list  = $('.rc-clips-list');
-      const count = $('.rc-library-count');
-      try {
-        const { clips } = await (await api('/clips')).json();
-        count.textContent = clips.length ? T('plugin.recorder.clips_n','{n} clip(s)').replace('{n}', clips.length) : '';
-        if (!clips.length) {
-          list.innerHTML = ('<div class="rc-clips-empty">' + T('plugin.recorder.no_clip','Aucun clip enregistré') + '</div>');
-          return;
-        }
-        const liveFile = lastStatus.file ? lastStatus.file.split('/').pop() : '';
-        list.innerHTML = clips.map(c => {
-          const live = c.name === liveFile && lastStatus.recording;
-          const date = new Date(c.mtime * 1000);
-          const dateStr = date.toLocaleDateString('fr-FR', { day:'2-digit', month:'2-digit', year:'2-digit' })
-            + ' ' + date.toLocaleTimeString('fr-FR', { hour:'2-digit', minute:'2-digit' });
-          const dur = c.duration_s != null ? fmtDur(c.duration_s) : (live ? '…' : '—');
-          return `<div class="rc-clip-row" data-live="${live}" data-name="${c.name}">
-            <span class="rc-clip-name" title="${c.name}">${c.name}</span>
-            <span class="rc-clip-meta">${dur}</span>
-            <span class="rc-clip-meta">${fmtSize(c.size_bytes)}</span>
-            <span class="rc-clip-meta" style="opacity:0.65">${dateStr}</span>
-            ${live ? '<span class="rc-clip-live-badge">live</span>' : '<span></span>'}
-            <button class="rc-clip-del" data-name="${live ? '' : c.name}">${live ? '' : T('plugin.recorder.delete','Supprimer')}</button>
-          </div>`;
-        }).join('');
-
-        list.querySelectorAll('.rc-clip-del[data-name]').forEach(btn => {
-          if (!btn.dataset.name) return;
-          btn.onclick = async (e) => {
-            e.stopPropagation();
-            if (!confirm(T('plugin.recorder.delete_confirm','Supprimer « {name} » ?').replace('{name}', btn.dataset.name))) return;
-            const r = await api('/clips/delete', { name: btn.dataset.name });
-            const j = await r.json();
-            if (j.ok) { toast(T('plugin.recorder.clip_deleted','Clip supprimé'), 'info'); loadClips(); }
-            else toast(j.error || T('plugin.recorder.err_delete','Erreur suppression'), 'error');
-          };
-        });
-      } catch (e) {
-        list.innerHTML = ('<div class="rc-clips-empty">' + T('plugin.recorder.err_load','Erreur de chargement') + '</div>');
+    // ── Bibliothèque : composant commun, ouvert sur les clips de CE recorder ──────────────
+    // Les clips entrent d'eux-mêmes dans la base (le recorder écrit leur identité dans le sidecar) ;
+    // à chaque démarrage / arrêt, on demande l'analyse du nœud pour qu'ils apparaissent tout de
+    // suite plutôt qu'à l'analyse périodique. Supprimer un clip : fiche « Infos » → Emplacements.
+    if (this._ml) { try { this._ml.destroy(); } catch (_) {} }
+    const ml = this._ml = window.MediaLibrary.mount($('.rc-lib-host'), {
+      vmid, T, toast, kinds: ['video', 'audio'], view: 'table', network: false,
+      filters: inst.hostname ? [{field: 'producer', op: 'eq', value: inst.hostname}] : [],
+      actions: [],
+      hint: T('plugin.recorder.lib_hint', 'Les clips de ce recorder (filtre « Producteur », à retirer pour toute la base). « Infos… » : métadonnées, copies, suppression.'),
+    });
+    let _wasRec = null;
+    async function scanAfterTransition(rec) {
+      if (_wasRec !== null && rec !== _wasRec) {
+        try { await fetch('/api/media/scan', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({vmid})}); } catch (_) {}
+        setTimeout(() => ml.reload(), 4000);
       }
+      _wasRec = rec;
     }
-
-    $('.rc-refresh-clips').onclick = loadClips;
 
     // ── Init ─────────────────────────────────────────────────────────────
     refresh();
-    loadClips();
     if (this._timer) clearInterval(this._timer);
-    this._timer = setInterval(() => { refresh(); if (lastStatus.recording) loadClips(); }, 2000);
+    // Pendant un enregistrement, la durée du clip en cours grandit : la liste suit toutes les 5 s.
+    let _tick = 0;
+    this._timer = setInterval(() => { refresh(); if (lastStatus.recording && (++_tick % 3 === 0)) ml.reload(); }, 2000);
   },
 };

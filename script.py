@@ -508,6 +508,21 @@ def _make_filename(tpl, counter, profile_name, growing=""):
     return name
 
 
+# Identité de chaque fichier pour la BASE DES MÉDIAS (orchestrateur) : tirée à la première écriture
+# du sidecar, gardée pour toutes ses réécritures (une par seconde pendant l'enregistrement). C'est
+# le recorder qui l'écrit, avec `origin="recorder"` : la base importe alors le clip d'elle-même ;
+# une identité qu'elle y tamponnerait serait effacée à la réécriture suivante.
+_media_ids = {{}}
+
+
+def _media_id(out):
+    mid = _media_ids.get(out)
+    if mid is None:
+        import uuid as _uuid
+        mid = _media_ids[out] = str(_uuid.uuid4())
+    return mid
+
+
 def _write_sidecar(out, prof, started, start_tc, tc_src, lyt, dur, status="closed", growing="", audio="",
                    loop_s=0):
     """Écrit un sidecar <fichier>.xml portant les métadonnées du média. `dur` = durée du FICHIER
@@ -525,7 +540,7 @@ def _write_sidecar(out, prof, started, start_tc, tc_src, lyt, dur, status="close
         created = datetime.datetime.fromtimestamp(float(started or time.time())).isoformat(timespec="seconds")
         xml = (
             '<?xml version="1.0" encoding="UTF-8"?>\n'
-            '<media>\n'
+            '<media id="%s" origin="recorder">\n'
             '  <file>%s</file>\n'
             '  <container>%s</container>\n'
             '  <created_at>%s</created_at>\n'
@@ -537,7 +552,7 @@ def _write_sidecar(out, prof, started, start_tc, tc_src, lyt, dur, status="close
             '  <timecode source="%s" present="true" start="%s"/>\n'
             '%s%s'
             '</media>\n'
-            % (esc(os.path.basename(out)), esc(HOSTNAME), esc(created), dur, esc(status), esc(growing),
+            % (_media_id(out), esc(os.path.basename(out)), esc(HOSTNAME), esc(created), dur, esc(status), esc(growing),
                esc(str(prof)),
                lyt["width"], lyt["frame_height"], lyt["frame_fps"], lyt["frame_rate"][0], lyt["frame_rate"][1],
                ("interlaced_" + lyt["field_order"]) if lyt["interlaced"] else "progressive",

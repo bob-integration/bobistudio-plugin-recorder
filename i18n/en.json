@@ -75,5 +75,6 @@
   "type.recorder.label": "Recorder",
   "type.recorder.wire.consumes.0": "Video",
   "type.recorder.wire.consumes.1": "Audio {i1}",
-  "type.recorder.wire.consumes.2": "Timecode (ANC 2110-40)"
+  "type.recorder.wire.consumes.2": "Timecode (ANC 2110-40)",
+  "plugin.recorder.lib_hint": "This recorder's clips (“Producer” filter — remove it to browse the whole database). “Info…”: metadata, copies, deletion."
 }

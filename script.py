@@ -144,14 +144,57 @@ PROFILES = {{
 GROWING_EXT = {{"mov": ".mov", "mxf": ".mxf"}}
 _FRAG_US = 1_000_000                  # durée d'un fragment MOV : la latence de lecture en différé
 
+# MXF par bmx (BBC, image média ≥ 0.23) : ffmpeg ENCODE la vidéo seule, le script écrit l'audio
+# en PCM 24 bits, et raw2bmx emballe — une partition indexée par SECONDE (`--part`), là où le MXF
+# d'ffmpeg n'en écrit qu'une toutes les 250 unités en débit variable et AUCUNE en DNxHD. Mesuré le
+# 2026-10-11 (bmx 1.6, GStreamer 1.26.2) : relu pendant l'écriture et après un seek en DNxHD et
+# ProRes, lecture en différé par le player comprise. H.264 GOP long : un MXF bmx CLOS supporte les
+# seeks (36 de suite), mais un seek près du direct d'un MXF H.264 EN COURS fait planter mxfdemux
+# (SIGSEGV du player, relancé par l'agent) — le H.264 reste donc en MOV pour un fichier lisible en
+# cours, même avec bmx.
+# `--index-follows` est INDISPENSABLE en DNxHD (débit constant) : sans lui, rien ne se relit avant
+# la fermeture. bmx ne prend ni le DNxHR (son analyseur VC-3 le refuse) ni le FFV1 : ces deux-là
+# restent sur le MXF d'ffmpeg. Sans raw2bmx dans l'image, repli sur ffmpeg, dit au journal et dans
+# /status (`mxf_writer`).
+_RAW2BMX = "/usr/local/bin/raw2bmx"
+_BMX_PRORES = {{"0": "--rdd36_422_proxy", "1": "--rdd36_422_lt", "2": "--rdd36_422", "3": "--rdd36_422_hq",
+               "4": "--rdd36_4444"}}
+
+
+def _bmx_video_opt(profile_name):
+    """Option d'entrée raw2bmx du codec du profil, ou None si bmx ne sait pas l'emballer."""
+    p = PROFILES.get(profile_name) or {{}}
+    codec, extra = p.get("codec"), list(p.get("extra_args") or [])
+    if codec == "libx264":
+        return "--avc"
+    if codec == "dnxhd":
+        return None if "dnxhr_hqx" in extra else "--vc3"
+    if codec == "prores" and "-profile:v" in extra:
+        return _BMX_PRORES.get(str(extra[extra.index("-profile:v") + 1]))
+    return None
+
+
+def _mxf_writer(profile_name):
+    """« bmx » ou « ffmpeg » : qui écrit le MXF lisible en cours pour ce profil."""
+    return "bmx" if (_bmx_video_opt(profile_name) and os.access(_RAW2BMX, os.X_OK)) else "ffmpeg"
+
 
 def _growing_allowed(profile_name):
     codec = (PROFILES.get(profile_name) or {{}}).get("codec")
     if codec == "libx264":
+        # Pas de MXF : seek d'un MXF H.264 en cours → plantage de mxfdemux (cf. plus haut), quel que
+        # soit l'emballeur ; et le MXF d'ffmpeg n'admet pas l'AAC.
         return ("mov",)
     if codec == "ffv1":
         return ("mxf",)
     return ("mov", "mxf")
+
+
+def _f32_to_s24(b):
+    """Audio float32 entrelacé → PCM 24 bits petit-boutiste (ce que lit raw2bmx `-q 24`)."""
+    a = np.frombuffer(b, dtype=np.float32)
+    i = np.clip(np.rint(a * 8388607.0), -8388608, 8388607).astype("<i4")
+    return i.view(np.uint8).reshape(-1, 4)[:, :3].tobytes()
 
 
 def _norm_growing(v):
@@ -199,13 +242,17 @@ metrics = {{"recording": False, "plugin_version": PLUGIN_VERSION, "fps": 0.0,
 # et publiées ; sa mort arrête la session et se lit dans `record_error` (cf. _writer).
 _FF_TAIL = 30
 
-def _drain_ffmpeg_stderr(proc):
+def _drain_ffmpeg_stderr(proc, tag="ffmpeg"):
     try:
         for raw in iter(proc.stderr.readline, b""):
             line = raw.decode("utf-8", "replace").rstrip()
             if not line:
                 continue
-            log("ffmpeg : %s" % line, "warning")
+            if tag != "ffmpeg":                  # raw2bmx : ses lignes, préfixées, dans le même journal
+                line = "%s : %s" % (tag, line)
+                log(line, "warning")
+            else:
+                log("ffmpeg : %s" % line, "warning")
             with metrics_lock:
                 metrics["ffmpeg_log"] = (metrics["ffmpeg_log"] + [line])[-_FF_TAIL:]
     except Exception:
@@ -475,7 +522,9 @@ def _finish_ffmpeg(p):
     except Exception: pass
 
 
-def _build_ffmpeg_cmd(out, profile_name, lyt, fifos, start_tc=None, growing=""):
+def _build_ffmpeg_cmd(out, profile_name, lyt, fifos, start_tc=None, growing="", video_only=False):
+    """`video_only` : chemin bmx — ffmpeg n'encode que la vidéo, en flux BRUT vers le tube `out`
+    (pas de conteneur, pas d'audio) ; raw2bmx emballe."""
     p = PROFILES.get(profile_name) or PROFILES["proxy"]
     il = lyt.get("interlaced")
     in_h = lyt["frame_height"] if il else lyt["height"]
@@ -494,7 +543,7 @@ def _build_ffmpeg_cmd(out, profile_name, lyt, fifos, start_tc=None, growing=""):
            "-s", "%dx%d" % (lyt["width"], in_h),
            "-r", "%d/%d" % (lyt["frame_rate"][0], lyt["frame_rate"][1])] + nop + [
            "-thread_queue_size", "16", "-i", "pipe:0"]
-    for fifo in fifos:
+    for fifo in ([] if video_only else fifos):
         cmd += ["-f", "f32le", "-ar", str(A_SAMPLE_RATE), "-ac", str(A_CHANNELS)] + nop + [
                 "-thread_queue_size", "4096", "-i", fifo]
     cmd += ["-c:v", p["codec"]]
@@ -510,6 +559,10 @@ def _build_ffmpeg_cmd(out, profile_name, lyt, fifos, start_tc=None, growing=""):
                 "-field_order", "bb" if lyt["field_order"] == "bff" else "tt"]
     if p.get("extra_args"):
         cmd += p["extra_args"]
+    if video_only:
+        if p["codec"] == "libx264":
+            cmd += ["-g", str(max(1, lyt["frame_fps"]))]      # GOP d'une seconde = une partition
+        return cmd + ["-map", "0:v", "-f", "h264" if p["codec"] == "libx264" else "rawvideo", out]
     if growing == "mov" and p["codec"] == "libx264":
         # GOP d'une seconde, un fragment par GOP : chaque fragment commence par une image clé,
         # donc un seek en cours d'écriture tombe sur une image décodable.
@@ -539,6 +592,19 @@ def _build_ffmpeg_cmd(out, profile_name, lyt, fifos, start_tc=None, growing=""):
     elif growing == "mxf":
         cmd += ["-f", "mxf"]
     cmd.append(out)
+    return cmd
+
+
+def _build_raw2bmx_cmd(out, profile_name, lyt, vfifo, afifos, start_tc, clip):
+    num, den = lyt["frame_rate"]
+    cmd = [_RAW2BMX, "--log-level", "2", "-t", "op1a", "--index-follows",
+           "--part", str(max(1, lyt["frame_fps"])),           # une partition indexée par seconde
+           "-f", "%d/%d" % (num, den), "--clip", clip, "-o", out]
+    if start_tc:
+        cmd += ["-y", start_tc]
+    cmd += [_bmx_video_opt(profile_name), vfifo]
+    for f in afifos:
+        cmd += ["-q", "24", "--audio-chan", str(A_CHANNELS), "--pcm", f]
     return cmd
 
 
@@ -647,9 +713,30 @@ class _Segment:
                 os.mkfifo(fifo)
             except Exception as e:
                 log("fifo %s : %s" % (fifo, e), "warning")
-        self.proc = subprocess.Popen(_build_ffmpeg_cmd(self.path, sess.profile, lyt, self.fifos, start_tc=self.tc,
-                                                       growing=sess.growing),
-                                     stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+        # MXF lisible en cours : bmx quand il sait emballer ce codec (cf. _mxf_writer).
+        self.wrap = None
+        self.bmx = sess.growing == "mxf" and _mxf_writer(sess.profile) == "bmx"
+        if self.bmx:
+            self.vfifo = "/tmp/recorder_video_%d.raw" % counter
+            try:
+                if os.path.exists(self.vfifo):
+                    os.remove(self.vfifo)
+                os.mkfifo(self.vfifo)
+            except Exception as e:
+                log("fifo %s : %s" % (self.vfifo, e), "warning")
+            self.wrap = subprocess.Popen(
+                _build_raw2bmx_cmd(self.path, sess.profile, lyt, self.vfifo, self.fifos, self.tc,
+                                   os.path.splitext(os.path.basename(self.name))[0]),
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            threading.Thread(target=_drain_ffmpeg_stderr, args=(self.wrap, "raw2bmx"), daemon=True).start()
+            self.proc = subprocess.Popen(_build_ffmpeg_cmd(self.vfifo, sess.profile, lyt, [], video_only=True),
+                                         stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+        else:
+            if sess.growing == "mxf" and _bmx_video_opt(sess.profile):
+                log("raw2bmx absent de l'image (bobi-media < 0.23) : MXF écrit par ffmpeg (index moins fréquent)", "warning")
+            self.proc = subprocess.Popen(_build_ffmpeg_cmd(self.path, sess.profile, lyt, self.fifos, start_tc=self.tc,
+                                                           growing=sess.growing),
+                                         stdin=subprocess.PIPE, stderr=subprocess.PIPE)
         threading.Thread(target=_drain_ffmpeg_stderr, args=(self.proc,), daemon=True).start()
         self.pipes = [_PipeWriter(lambda: self.proc.stdin, "vidéo")]
         for i, fifo in enumerate(self.fifos):
@@ -660,7 +747,8 @@ class _Segment:
         if sess.growing:
             self._sidecar("recording")
         log("enregistrement [%s%s] %dx%d@%s%s %s TC %s → %s" % (
-            sess.profile, (" lisible en cours, " + sess.growing) if sess.growing else "", lyt["width"], lyt["frame_height"], "%d/%d" % lyt["frame_rate"],
+            sess.profile, (" lisible en cours, %s%s" % (sess.growing, " par bmx" if self.bmx else ""))
+            if sess.growing else "", lyt["width"], lyt["frame_height"], "%d/%d" % lyt["frame_rate"],
             "i" if lyt["interlaced"] else "p", lyt["chroma"], self.tc, self.path), "info")
 
     def _sidecar(self, status):
@@ -690,6 +778,8 @@ class _Segment:
         tué, et la session s'arrête sur une erreur au lieu de se figer (un interblocage restait
         sinon invisible : état « enregistre », trames jetées, /stop sans réponse)."""
         _k, vb, abs_ = unit
+        if self.bmx:                              # audio direct vers raw2bmx : PCM 24 bits
+            abs_ = [_f32_to_s24(b) for b in abs_]
         for pw, b in zip(self.pipes, [vb] + list(abs_)):
             t_wait = time.monotonic()
             while True:
@@ -704,8 +794,10 @@ class _Segment:
                         with metrics_lock:
                             metrics["ffmpeg_log"] = (metrics["ffmpeg_log"] + [
                                 "bloqué %d s sur le tube %s" % (_STALL_S, pw.label)])[-_FF_TAIL:]
-                        try: self.proc.kill()
-                        except Exception: pass
+                        for pr in (self.proc, self.wrap):
+                            try:
+                                if pr: pr.kill()
+                            except Exception: pass
                         return False
         self.frames += 1
         # Fichier lisible en cours : durée atteinte republiée chaque seconde (sidecar).
@@ -715,7 +807,7 @@ class _Segment:
         return True
 
     def dead(self):
-        return self.proc.poll() is not None
+        return self.proc.poll() is not None or (self.wrap is not None and self.wrap.poll() is not None)
 
     def finish(self):
         """Fin de flux sur chaque tube, attente de la finalisation d'ffmpeg, puis sidecar."""
@@ -725,6 +817,20 @@ class _Segment:
             pw.t.join(timeout=_FFMPEG_FINISH_S)
         _finish_ffmpeg(self.proc)
         rc = self.proc.returncode
+        if self.wrap is not None:
+            # ffmpeg fini → fin de flux sur le tube vidéo ; les tubes audio sont déjà clos par leurs
+            # écrivains. raw2bmx termine alors le fichier (pied, en-tête clos).
+            try:
+                self.wrap.wait(timeout=_FFMPEG_FINISH_S)
+            except Exception:
+                log("raw2bmx ne s'est pas terminé en %d s : tué, fichier probablement incomplet" % _FFMPEG_FINISH_S, "error")
+                try: self.wrap.kill(); self.wrap.wait(timeout=5)
+                except Exception: pass
+            if self.wrap.returncode:
+                log("raw2bmx code %s" % self.wrap.returncode, "error")
+            rc = rc or self.wrap.returncode
+            try: os.remove(self.vfifo)
+            except OSError: pass
         for fifo in self.fifos:
             try: os.remove(fifo)
             except OSError: pass
@@ -1210,6 +1316,7 @@ class ControlHandler(BaseHTTPRequestHandler):
                 "loop_minutes":     s.get("loop_minutes", 0),
                 "growing":          s.get("growing", ""),
                 "growing_allowed":  {{k: list(_growing_allowed(k)) for k in PROFILES}},
+                "mxf_writer":       {{k: _mxf_writer(k) for k in PROFILES if "mxf" in _growing_allowed(k)}},
                 "loop_files":       len(rec["sess"].closed) if rec["sess"] is not None else 0,
                 "loop_saved":       list(rec["sess"].saved) if rec["sess"] is not None else [],
                 "name_template":    s["name_template"],

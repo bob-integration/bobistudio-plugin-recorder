@@ -1,7 +1,15 @@
 {
-  "version": "0.20.0",
+  "version": "0.21.0",
   "date": "2026-10-11",
   "changes": {
+    "★ MXF lisible en cours écrit par bmx : une partition indexée par seconde (0.21.0)": [
+      "★ Le MXF « lisible pendant l'enregistrement » est désormais emballé par bmx (BBC, image média ≥ 0.23) pour ProRes (Proxy à 4444) et DNxHD SQ/HQ : ffmpeg n'encode plus que la vidéo (flux brut vers un tube), le script écrit l'audio directement en PCM 24 bits dans les tubes de raw2bmx, qui écrit une partition indexée PAR SECONDE. Le MXF d'ffmpeg n'en écrivait qu'une toutes les 250 unités en débit variable et AUCUNE en DNxHD : un logiciel de montage qui suit les partitions voyait l'enregistrement par paliers de 5 s, ou pas du tout.",
+      "Audio en pistes MONO dans le MXF bmx (8 par entrée audio — 16 pistes pour 2 entrées), la disposition attendue par les logiciels de montage broadcast.",
+      "Mesuré le 2026-10-11 sur dl360-1, 1080p50, 16 s, 2 entrées : ProRes Proxy/HQ/4444, DNxHD SQ/HQ — 802 trames, 16 pistes de 16,04 s, A/V 0,0 ms, 0,0 ms entre pistes, fichier relu à mi-parcours ; lecture en différé par le player (DNxHD HQ, ProRes HQ) : 50 images neuves/s, DIRECT à 3 s, seek, fin propre, aucun créneau manqué.",
+      "Pièges rencontrés : un ffmpeg UNIQUE pour vidéo + audio s'interbloque avec raw2bmx (ffmpeg ouvre ses sorties une à une et garde l'audio ouvert jusqu'à sa fin ; raw2bmx lit en lock-step) — d'où l'audio écrit par le script, un fil par tube. `--index-follows` est indispensable en DNxHD (débit constant) : sans lui, rien ne se relit avant la fermeture.",
+      "Restent sur le MXF d'ffmpeg : DNxHR HQX (l'analyseur VC-3 de bmx 1.6 le refuse) et FFV1 (non pris en charge par bmx). `/status.mxf_writer` dit qui écrit quoi ; sans raw2bmx dans l'image, repli sur ffmpeg annoncé au journal.",
+      "⚠ H.264 toujours en MOV seulement : un MXF H.264 bmx CLOS supporte les seeks (36 de suite), mais un seek près du direct d'un MXF H.264 EN COURS d'écriture fait planter mxfdemux (SIGSEGV du player, relancé par l'agent) — mesuré en lecture en différé."
+    ],
     "★ Fichier lisible pendant l'enregistrement : MOV fragmenté ou MXF growing (0.20.0)": [
       "★ Nouveau réglage « Lisible pendant l'enregistrement » (interface, `growing` = mov | mxf à /start, en config et en action de macro) : le fichier peut être ouvert PENDANT qu'il s'écrit — montage en cours d'enregistrement (Edit While Ingest), relecture en différé par le player 0.28. Un MP4/MOV classique n'a son index qu'à la fin : illisible avant /stop.",
       "MOV = MOV fragmenté (en-tête en tête, un fragment par seconde ; en x264, GOP d'une seconde et un fragment par GOP, pour qu'un seek tombe sur une image clé). MXF = MXF OP1a d'ffmpeg (partitions de corps avec index au fil de l'eau, en-tête clos à la fin).",

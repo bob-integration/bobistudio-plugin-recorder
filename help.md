@@ -48,9 +48,9 @@ Découper l'enregistrement en fichiers de durée fixe : 10 min, 30 min, 1h, ou d
 Un MP4 ou un MOV classique n'a son index qu'à la fin : on ne peut ni le monter ni le relire tant qu'il n'est pas clos. **Lisible pendant l'enregistrement** écrit un fichier qu'on peut ouvrir pendant qu'il grossit — pour monter en cours d'enregistrement (Edit While Ingest) ou le relire en différé dans un player :
 
 - **MOV** : MOV fragmenté, un fragment par seconde. C'est le format le plus léger pour la relecture dans le player.
-- **MXF** : MXF OP1a « growing » (partitions avec index au fil de l'eau), le format attendu par la plupart des logiciels de montage broadcast.
+- **MXF** : MXF OP1a « growing », le format attendu par la plupart des logiciels de montage broadcast. Il est écrit par **bmx** (BBC) avec une partition indexée par seconde : un logiciel de montage voit l'enregistrement avancer seconde par seconde. Le son y est en pistes **mono** (8 par entrée audio).
 
-Tous les profils n'acceptent pas les deux : **H.264** (Proxy, Mezzanine) → MOV seulement ; **FFV1** (Archive) → MXF seulement ; **ProRes** et **DNxHD/HR** → les deux. Un choix impossible est refusé avec un message, jamais remplacé en silence ; dans l'interface, un format indisponible est grisé.
+Formats possibles selon le profil : **H.264** (Proxy, Mezzanine) → MOV seulement (un MXF H.264 en cours d'écriture fait planter le décodeur MXF de GStreamer au seek) ; **ProRes**, **DNxHD** et **DNxHR HQX** → MOV ou MXF ; **FFV1** (Archive) → MXF seulement. bmx ne sait pas emballer le FFV1 ni le DNxHR : leur MXF est écrit par ffmpeg, avec un index bien moins fréquent (toutes les 5 s en FFV1 à 50 i/s) — `/status.mxf_writer` dit qui écrit quoi. Un choix impossible est refusé avec un message, jamais remplacé en silence ; dans l'interface, un format indisponible est grisé.
 
 Pendant l'écriture, le sidecar `<fichier>.xml` porte `<status>recording</status>` et la durée atteinte, mise à jour chaque seconde ; il passe à `closed` quand le fichier est finalisé. C'est ce que lit le player pour suivre le fichier.
 

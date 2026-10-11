@@ -1,7 +1,10 @@
 {
-  "version": "0.22.0",
+  "version": "0.22.1",
   "date": "2026-10-11",
   "changes": {
+    "Sidecar : cadence exacte (0.22.1)": [
+      "Le sidecar porte `rate=\"num/den\"` à côté de `fps` (entier) : le player en a besoin pour dater les images d'un clip Avid qu'il lit sans démuxeur (30000/1001 n'est pas 30)."
+    ],
     "★ Avid growing : OP-Atom Edit While Ingest pour Media Composer (0.22.0)": [
       "★ Troisième format « lisible pendant l'enregistrement » : AVID (interface, `growing=avid` à /start et en macro). raw2bmx `-t avid --avid-gf` écrit l'OP-Atom « growing file » d'Avid : un fichier par piste (<clip>_v1.mxf, <clip>_aN.mxf — un par canal audio), dans `Avid MediaFiles/MXF/<recorder>.1/` sous la racine média, que Media Composer indexe seul et affiche « Capture in Progress » pendant l'écriture. Nom de bande = hostname du recorder.",
       "DNxHD SQ/HQ SEULEMENT (mesuré avec bmx 1.6) : ProRes refusé par bmx en OP-Atom Avid, DNxHR refusé par son analyseur VC-3, H.264 « work-in-progress » chez bmx et hors des codecs d'Edit While Ingest d'Avid. Pas de repli ffmpeg : sans raw2bmx dans l'image, refusé. Une combinaison impossible est refusée avec un message.",

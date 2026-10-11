@@ -495,12 +495,12 @@ def _write_sidecar(out, prof, started, start_tc, tc_src, lyt, dur, status="close
             '  <status>%s</status>\n'
             '  <growing>%s</growing>\n'
             '  <profile>%s</profile>\n'
-            '  <format width="%d" height="%d" fps="%d" scan="%s" chroma="%s" bit_depth="%d" codec="%s"/>\n'
+            '  <format width="%d" height="%d" fps="%d" rate="%d/%d" scan="%s" chroma="%s" bit_depth="%d" codec="%s"/>\n'
             '  <timecode source="%s" present="true" start="%s"/>\n'
             '</media>\n'
             % (esc(os.path.basename(out)), esc(HOSTNAME), esc(created), dur, esc(status), esc(growing),
                esc(str(prof)),
-               lyt["width"], lyt["frame_height"], lyt["frame_fps"],
+               lyt["width"], lyt["frame_height"], lyt["frame_fps"], lyt["frame_rate"][0], lyt["frame_rate"][1],
                ("interlaced_" + lyt["field_order"]) if lyt["interlaced"] else "progressive",
                esc(lyt["chroma"]), lyt["bit_depth"],
                esc(str(p.get("codec") or "")),

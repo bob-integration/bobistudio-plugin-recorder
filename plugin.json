@@ -9,7 +9,7 @@
     "class": "mode-media",
     "oklch": "0.78 0.04 230"
   },
-  "version": "0.17.0",
+  "version": "0.18.0",
   "description": "Enregistre un flux MXL vers un fichier. Profils codec (proxy/mezzanine/archive/ProRes/DNxHD), N flux audio indépendants, piste timecode (0, ST 2110-40, ou horloge PTP), segmentation automatique et nommage par template.",
   "nav": {
     "section": "medias",
@@ -29,7 +29,6 @@
     "video_shm": "",
     "audio_shm": "",
     "audio_count": 1,
-    "genlock": true,
     "media_root": "/mnt/media",
     "profile": "proxy",
     "segment_duration": 0,
@@ -46,15 +45,6 @@
       "min": 1,
       "max": 8,
       "default": 1
-    },
-    {
-      "key": "slice_mode",
-      "hidden": true,
-      "type": "checkbox",
-      "label": "Mode tranche (latence sous-image)",
-      "help": "Suit une source tranchée au grain de tête (bande par bande) pour traiter l'image plus tôt (latence sous-image). Source non tranchée ou mode désactivé (défaut) = comportement historique.",
-      "default": false,
-      "scope": "system"
     },
     {
       "key": "log_level",
@@ -117,6 +107,7 @@
     "endpoints": [
       "/start",
       "/stop",
+      "/cut",
       "/status",
       "/input",
       "/clips",
@@ -149,6 +140,12 @@
         "state": "recording",
         "value": false
       }
+    },
+    {
+      "id": "cut",
+      "label": "Nouveau fichier sans trou (coupe)",
+      "endpoint": "/cut",
+      "params": []
     },
     {
       "id": "log_level",
@@ -189,6 +186,27 @@
       "endpoint": "/status",
       "path": "recording",
       "type": "bool"
+    },
+    {
+      "id": "record_error",
+      "label": "Erreur d'enregistrement",
+      "endpoint": "/status",
+      "path": "record_error",
+      "type": "text"
+    },
+    {
+      "id": "dropped_frames",
+      "label": "Trames jetées (encodeur trop lent)",
+      "endpoint": "/status",
+      "path": "dropped_frames",
+      "type": "number"
+    },
+    {
+      "id": "video_repeated",
+      "label": "Trames répétées (source absente)",
+      "endpoint": "/status",
+      "path": "video_repeated",
+      "type": "number"
     }
   ],
   "param_tree": {

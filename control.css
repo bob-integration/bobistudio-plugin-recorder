@@ -530,3 +530,20 @@
 }
 
 .rc-clip-del:hover { border-color: var(--rc-rec-border); color: var(--rc-rec); }
+
+/* Ce que la capture a dû remplacer (trames jetées / répétées, silence) et les erreurs d'ffmpeg :
+   jamais silencieux. Une ligne par cause. */
+.rc-alert {
+  margin-top: 6px;
+  font-family: var(--font-mono);
+  font-size: 0.78em;
+  color: var(--status-warning-fg);
+  background: var(--status-warning-bg);
+  border-radius: 4px;
+  padding: 4px 8px;
+  white-space: pre-line;
+}
+.rc-alert[data-level="error"] {
+  color: var(--status-error-fg);
+}
+

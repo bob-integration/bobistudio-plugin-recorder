@@ -127,6 +127,20 @@ window.MXLPlugins["recorder"] = {
         $('.rc-clip-info').textContent = clipInfo;
         $('.rc-filename').textContent  = rec && s.file ? s.file.split('/').pop() : '';
 
+        // Ce que la capture a dû remplacer, et l'arrêt anormal d'ffmpeg (reste affiché après l'arrêt)
+        const lines = [];
+        if (s.record_error) lines.push(s.record_error);
+        if (s.dropped_frames) lines.push(T('plugin.recorder.alert_dropped','{n} trame(s) jetée(s)').replace('{n}', s.dropped_frames));
+        if (s.video_repeated) lines.push(T('plugin.recorder.alert_repeated','{n} trame(s) répétée(s)').replace('{n}', s.video_repeated));
+        (s.audio_silence_ms || []).forEach((ms, i) => {
+          if (ms) lines.push(T('plugin.recorder.alert_silence','piste {t} : {s} s de silence')
+            .replace('{t}', i + 1).replace('{s}', (ms / 1000).toFixed(1)));
+        });
+        const al = $('.rc-alert');
+        al.hidden = !lines.length;
+        al.dataset.level = s.record_error ? 'error' : 'warning';
+        al.textContent = lines.join('\n');
+
         // Sync sélecteurs au premier chargement uniquement (évite d'écraser les choix utilisateur)
         if (!rec && !_initialSyncDone) {
           if (s.profile) setProfile(s.profile);
@@ -187,8 +201,13 @@ window.MXLPlugins["recorder"] = {
     // ── Transport ────────────────────────────────────────────────────────
     $('.rc-start').onclick = async () => {
       if (lastStatus.recording) { toast(T('plugin.recorder.already_running','Déjà en cours'), 'warning'); return; }
-      await api('/start', buildPayload());
-      toast(T('plugin.recorder.rec_started','Enregistrement démarré'), 'info');
+      const r = await api('/start', buildPayload());
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.ok === false) {
+        toast(T('plugin.recorder.err_start','Enregistrement refusé : {err}').replace('{err}', j.error || r.status), 'error');
+      } else {
+        toast(T('plugin.recorder.rec_started','Enregistrement démarré'), 'info');
+      }
       setTimeout(refresh, 500);
     };
 
@@ -198,12 +217,11 @@ window.MXLPlugins["recorder"] = {
       setTimeout(refresh, 800);
     };
 
+    // Coupe SANS TROU (/cut) : l'ancien enchaînement /stop puis /start perdait ~0,5 s.
     $('.rc-newclip').onclick = async () => {
-      if (!lastStatus.recording) { toast('Pas en cours', 'warning'); return; }
-      await api('/stop', {});
-      await new Promise(r => setTimeout(r, 400));
-      await api('/start', buildPayload());
-      toast(T('plugin.recorder.newclip_started','Nouveau clip démarré'), 'info');
+      if (!lastStatus.recording) { toast(T('plugin.recorder.not_recording','Pas d\'enregistrement en cours'), 'warning'); return; }
+      const j = await (await api('/cut', {})).json().catch(() => ({}));
+      toast(T('plugin.recorder.cut_done','Nouveau fichier : {name}').replace('{name}', (j.file || '').split('/').pop()), 'info');
       setTimeout(refresh, 500);
     };
 

@@ -12,17 +12,30 @@ Les sources vidéo et audio sont câblées depuis la page **Câbles** (hot-wire)
 |---------|---------|
 | H.264 / FFV1 | Proxy (8 Mb/s), Mezzanine (50 Mb/s), Archive (lossless) |
 | Apple ProRes | Proxy, LT, 422, HQ, 4444 |
-| Avid DNxHD | SQ (115 Mb/s), HQ (175 Mb/s), HQX (220 Mb/s) — **1080p uniquement** |
+| Avid DNxHD / DNxHR | SQ (115 Mb/s), HQ (175 Mb/s) — **1080 uniquement** ; HQX = DNxHR HQX 10 bits, toute résolution |
 
-> **DNxHD** exige des combinaisons résolution × fps × bitrate standardisées Avid. Hors de ces combinaisons, ffmpeg refusera et le job échouera.
+> **DNxHD SQ/HQ** : débits nominaux à 25 i/s. À 50 i/s, ffmpeg prend le profil Avid de la cadence et le débit **double** (≈ 240 / 365 Mb/s). Hors 1920×1080, ffmpeg refuse : l'enregistrement s'arrête et l'erreur s'affiche.
+
+Chaque profil doit tenir le **temps réel** sur les cœurs du conteneur. Un profil trop lent ne bloque rien : des trames entières (image et son ensemble) sont jetées, comptées et affichées.
 
 ## Flux audio multiples
 
 Configurer le nombre de flux audio au déploiement (1 à 8). Chaque flux est câblé indépendamment et enregistré comme une piste audio séparée dans le fichier de sortie.
 
-## Segmentation
+## Calage image / son et continuité
 
-Découper l'enregistrement en fichiers de durée fixe : 10 min, 30 min, 1h, ou désactivé.
+Le recorder lit les flux **par index de temps** : pour chaque trame, il prend l'image et exactement les échantillons audio de la même tranche de temps, sur chaque piste. Le son et l'image d'un fichier sont donc **calés par construction**, quels que soient les retards des sources ou de l'encodeur.
+
+Ce qui manque est **remplacé, jamais sauté** — et affiché sous le transport :
+- source vidéo absente → la dernière image est répétée (**trames répétées**) ;
+- source audio absente → silence (**secondes de silence** par piste) ;
+- encodeur trop lent → trames entières jetées (**trames jetées**) ; le fichier raccourcit mais reste calé.
+
+## Segmentation et nouveau clip
+
+Découper l'enregistrement en fichiers de durée fixe : 10 min, 30 min, 1h, ou désactivé. Le changement de fichier se fait sur une **frontière de trame**, sans trou : mis bout à bout, les fichiers forment un flux continu, et le timecode de chacun suit celui du précédent.
+
+**Nouveau clip** (et l'action de macro « coupe ») clôt le fichier en cours et enchaîne sur un nouveau de la même façon, sans perdre une trame.
 
 ## Nommage
 
@@ -35,10 +48,6 @@ Source du timecode enregistré (`tc_source`) : **zéro** (compteur depuis le dé
 ## Entrelacé
 
 Un flux entrelacé (1080i…) est enregistré **tel quel**, sans désentrelacement : les champs sont ré-entrelacés en trames fichier et le fichier est marqué entrelacé (ordre de champ conservé). Le progressif est inchangé.
-
-## Mode tranche (latence réduite)
-
-Sur une source publiée en mode tranche MXL, le recorder peut suivre l'image **au fil de l'arrivée des bandes** au lieu d'attendre l'image complète (paramètre `slice_mode` au déploiement, désactivé par défaut). Le fichier produit est strictement identique (mêmes images, mêmes timestamps) — seul le moment de la capture interne s'améliore de quelques millisecondes.
 
 ## Bibliothèque
 
@@ -56,7 +65,6 @@ journal Docker n'est pas roté. Réglable à chaud (`/log_level`, sans redéploi
 ## Notes
 
 - Le conteneur doit être associé à un projet pour accéder au bon dossier de stockage
-- Les credentials filebrowser (stockage) sont persistés dans la config — ils survivent au redémarrage du conteneur
-- **ProRes 4444** conserve un canal alpha dans le fichier produit, mais le recorder ne câble qu'une
-  entrée vidéo (pas de Key séparée) : sauf source déjà porteuse d'alpha, le canal alpha du fichier
-  sort opaque.
+- Le modèle de nom peut contenir des sous-dossiers (`projet/rec_%n%`) ; il ne peut pas sortir de la racine média
+- **ProRes 4444** est enregistré en 4:4:4 10 bits **sans canal alpha** (le recorder ne câble qu'une entrée vidéo)
+- Chaque piste audio porte les **8 canaux** de son flux

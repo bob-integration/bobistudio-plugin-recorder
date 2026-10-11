@@ -11,7 +11,7 @@
 # str.format() TEMPLATE: ONLY placeholders are {config}, {hostname}, {plugin_version}.
 # Every other literal brace MUST be doubled {{ }}.
 # ─────────────────────────────────────────────────────────────────────────────
-import os, math, struct, time, json, signal, threading, subprocess, datetime, sqlite3
+import os, time, json, signal, threading, subprocess, datetime, sqlite3, collections, queue
 from http.server import HTTPServer, BaseHTTPRequestHandler
 import numpy as np
 import bobimxl   # migration MXL : vidéo (Reader) + audio (AudioReader) + ANC (data Reader) — Phases 1/3
@@ -82,85 +82,51 @@ MEDIA_ROOT = CONFIG.get("media_root") or "/mnt/media"
 # de l'entrée soit connu. Mis à jour si le format injecté porte un fps différent.
 _DEFAULT_FPS = int(round(float(CONFIG.get("fps") or 25))) or 25
 
-# Genlock broadcast : enregistrement FRAME-ACCURATE = 1 trame écrite par trame d'ENTRÉE.
-_gl = CONFIG.get("genlock", True)
-GENLOCK = _gl if isinstance(_gl, bool) else str(_gl).strip().lower() in ("1", "true", "yes", "on")
-
-# ── MODE TRANCHE (chantier latence sous-trame, cf. patch mxl-planar-slices) ─────────────────
-# slice_mode=true → CONSOMMATEUR progressif : la vidéo SUIT le grain de TÊTE par tranches
-# (get_slice, réveil à chaque commit partiel — pattern pyramide _slice_src) et copie les
-# bandes dans un tampon de trame AU FIL de l'arrivée ; la trame COMPLÈTE est livrée au muxer
-# exactement comme aujourd'hui (l'écriture fichier reste par trame entière — le gain est de
-# ne plus payer l'attente du commit final + la copie, quelques ms). Budget 1,5×période,
-# repli grain complet précédent, watchdog stale avec GC close→reopen. ENTRELACÉ →
-# chemin historique (appariement de champs whole-frame). AUCUN changement de format de
-# fichier ni de timestamps. slice_mode absent/False → chemin historique octet-identique.
-_slm = CONFIG.get("slice_mode", False)
-SLICE_MODE  = _slm if isinstance(_slm, bool) else str(_slm).strip().lower() in ("1", "true", "yes", "on")
-SLICE_LINES = max(1, int(CONFIG.get("slice_lines") or 36))   # réservé (granularité côté producteur)
-
-# Watchdog Reader périmé (suivi de tête) : source qui n'avance plus depuis ce délai alors que
-# le flux existe = shm probablement RECRÉÉ sous le même nom → rouvrir le Reader (cf. pyramide).
-_STALE_REOPEN_NS = 500_000_000
-
-def _copy_band(dst, src, a, b, lyt):
-    """MODE TRANCHE — copie IDENTITÉ des lignes image [a, b) sur les 3 plans (Y|Cb|Cr) du
-    payload planar, en OCTETS plats (pattern delay _copy_band). `b` est aligné chroma par
-    l'appelant (sr -= sr % ch). Renvoie b (cumul de lignes copiées)."""
-    if b <= a:
-        return a
-    yr = lyt["width"] * lyt["bps"]
-    dst[a * yr:b * yr] = src[a * yr:b * yr]
-    ca = a // lyt["ch"]; cb = b // lyt["ch"]
-    if cb > ca:
-        ur = lyt["uv_w"] * lyt["bps"]; o1 = lyt["y_sz"]; o2 = lyt["y_sz"] + lyt["uv_sz"]
-        dst[o1 + ca * ur:o1 + cb * ur] = src[o1 + ca * ur:o1 + cb * ur]
-        dst[o2 + ca * ur:o2 + cb * ur] = src[o2 + ca * ur:o2 + cb * ur]
-    return b
-
 # (ex-shm_video_ring/V_RING_SIZE/V_HEADER_SIZE : dimensionnaient un ancien shm maison vidéo —
 # retiré 2026-08-09, constante morte, cf. _make_layout/_detect_fmt ci-dessous.)
 
 A_SAMPLE_RATE = 48000
 A_CHANNELS    = 8
-# Migration MXL Phase 3 : audio = flux MXL float32 (bobimxl.AudioReader) → ffmpeg -f f32le.
-A_BLOCK       = A_SAMPLE_RATE // 1000               # 48 samples = 1 ms (lecture gapless)
-A_CHUNK_SIZE  = A_BLOCK * A_CHANNELS * 4            # 1 ms float32 8ch (silence/dimensionnement)
-# (ex-shm_audio_ring/A_RING_SIZE/A_HEADER_SIZE/A_TOTAL_SIZE : dimensionnaient un ancien shm
-# maison audio ; retiré 2026-08-09, constante morte — A_CHUNK_SIZE reste utile ailleurs.)
+# Audio : flux MXL float32 (bobimxl.AudioReader) → ffmpeg -f f32le, 8 canaux par piste.
 
 AUDIO_COUNT = max(1, min(8, int(CONFIG.get("audio_count") or 1)))
-AUDIO_FIFOS = ["/tmp/recorder_audio_%d.raw" % i for i in range(AUDIO_COUNT)]
+def _fifo_paths(counter):
+    """Tubes audio PROPRES à un fichier : à la segmentation, le fichier suivant démarre pendant
+    que le précédent se finalise — des chemins partagés seraient recréés sous ses pieds."""
+    return ["/tmp/recorder_audio_%d_%d.raw" % (counter, i) for i in range(AUDIO_COUNT)]
 
-# ─── ANC / timecode (ST 2110-40) ──────────────────────────────────────────────
-ANC_HDR  = 64
-ANC_RING = 8
-ANC_SLOT = 8192
-ANC_TOTAL = ANC_HDR + ANC_RING * ANC_SLOT
-
-# proxy   : H.264 veryfast 8 Mb/s yuv420p  — édition légère, stockage minimal
-# mezzanine:    H.264 slow   50 Mb/s yuv422p    — masters post-prod
-# archive:      FFV1 lossless       yuv422p    — conservation long terme
-# prores_proxy: ProRes 422 Proxy   ~45 Mb/s    — offline editing
-# prores_lt:    ProRes 422 LT     ~102 Mb/s    — editing léger
-# prores_422:   ProRes 422        ~147 Mb/s    — editing standard
-# prores_hq:    ProRes 422 HQ     ~220 Mb/s    — master broadcast
-# prores_4444:  ProRes 4444       ~330 Mb/s    — VFX / alpha
-# dnxhd_sq:     DNxHD SQ          115 Mb/s    — 1920×1080 @ 23.976/25/29.97 fps uniquement
-# dnxhd_hq:     DNxHD HQ          175 Mb/s    — 1920×1080 @ 23.976/25/29.97/50/59.94 fps
-# dnxhd_hqx:    DNxHD HQX         220 Mb/s    — 1920×1080 @ 23.976/25/29.97/50/59.94 fps
+# Profils d'encodage. Chacun doit tenir le TEMPS RÉEL sur les cœurs du conteneur (profil 4 cœurs) :
+# un profil qui n'y arrive pas fait déborder la file et jette des trames (`dropped_frames`).
+# Mesuré au banc le 2026-10-11, dl360-1, 1080p50 4:2:2 8 bits, temps pour encoder 3 s de vidéo :
+#   proxy x264 veryfast 8M 1,7 s · mezzanine x264 veryfast 50M 4:2:2 1,8 s (preset « slow » :
+#   15 s pour 6 s, jamais tenu) · ProRes HQ encodeur `prores` 2,0 s (`prores_ks` : 12,7 s, jamais
+#   tenu) · FFV1 en tranches 2,3 s · DNxHD 0,7 s. Les R620 (Sandy Bridge) sont plus lents : à mesurer.
+# proxy        : H.264 veryfast 8 Mb/s yuv420p   — édition légère, stockage minimal
+# mezzanine    : H.264 veryfast 50 Mb/s yuv422p  — masters post-prod
+# archive      : FFV1 sans perte, yuv422p        — conservation long terme
+# prores_*     : ProRes 422 Proxy / LT / 422 / HQ, et 4444 (encodeur `prores`, 10 bits)
+# dnxhd_sq/hq : DNxHD 115 / 175 Mb/s À 25 i/s — 1920×1080 seulement ; le débit DOUBLE à 50 i/s
+#   (ffmpeg prend le CID de la cadence : 654 Mo pour 20 s de « 115 » en 1080p50, mesuré)
+# dnxhd_hqx    : DNxHR HQX 10 bits, toute résolution
+_PRORES = lambda prof, pix="yuv422p10le": {{"codec": "prores", "preset": None, "bitrate": None, "pix_fmt": pix,
+    "audio_codec": "pcm_s24le", "audio_bitrate": None, "ext": ".mov",
+    "extra_args": ["-profile:v", str(prof), "-vendor", "apl0"]}}
 PROFILES = {{
     "proxy":       {{"codec": "libx264",   "preset": "veryfast", "bitrate": "8M",   "pix_fmt": "yuv420p",     "audio_codec": "aac",       "audio_bitrate": "192k", "ext": ".mp4"}},
-    "mezzanine":   {{"codec": "libx264",   "preset": "slow",     "bitrate": "50M",  "pix_fmt": "yuv422p",     "audio_codec": "aac",       "audio_bitrate": "256k", "ext": ".mp4"}},
-    "archive":     {{"codec": "ffv1",      "preset": None,       "bitrate": None,   "pix_fmt": "yuv422p",     "audio_codec": "pcm_s24le", "audio_bitrate": None,   "ext": ".mkv"}},
-    "prores_proxy":{{"codec": "prores_ks", "preset": None,       "bitrate": None,   "pix_fmt": "yuv422p10le", "audio_codec": "pcm_s24le", "audio_bitrate": None,   "ext": ".mov", "extra_args": ["-profile:v", "0", "-vendor", "ap10"]}},
-    "prores_lt":   {{"codec": "prores_ks", "preset": None,       "bitrate": None,   "pix_fmt": "yuv422p10le", "audio_codec": "pcm_s24le", "audio_bitrate": None,   "ext": ".mov", "extra_args": ["-profile:v", "1", "-vendor", "ap10"]}},
-    "prores_422":  {{"codec": "prores_ks", "preset": None,       "bitrate": None,   "pix_fmt": "yuv422p10le", "audio_codec": "pcm_s24le", "audio_bitrate": None,   "ext": ".mov", "extra_args": ["-profile:v", "2", "-vendor", "ap10"]}},
-    "prores_hq":   {{"codec": "prores_ks", "preset": None,       "bitrate": None,   "pix_fmt": "yuv422p10le", "audio_codec": "pcm_s24le", "audio_bitrate": None,   "ext": ".mov", "extra_args": ["-profile:v", "3", "-vendor", "ap10"]}},
-    "prores_4444": {{"codec": "prores_ks", "preset": None,       "bitrate": None,   "pix_fmt": "yuva444p10le","audio_codec": "pcm_s24le", "audio_bitrate": None,   "ext": ".mov", "extra_args": ["-profile:v", "4", "-vendor", "ap10"]}},
+    "mezzanine":   {{"codec": "libx264",   "preset": "veryfast", "bitrate": "50M",  "pix_fmt": "yuv422p",     "audio_codec": "aac",       "audio_bitrate": "256k", "ext": ".mp4"}},
+    "archive":     {{"codec": "ffv1",      "preset": None,       "bitrate": None,   "pix_fmt": "yuv422p",     "audio_codec": "pcm_s24le", "audio_bitrate": None,   "ext": ".mkv",
+                     "extra_args": ["-level", "3", "-slices", "24", "-g", "1", "-threads", str(max(1, len(os.sched_getaffinity(0))))]}},
+    "prores_proxy": _PRORES(0),
+    "prores_lt":   _PRORES(1),
+    "prores_422":  _PRORES(2),
+    "prores_hq":   _PRORES(3),
+    "prores_4444": _PRORES(4, "yuv444p10le"),
     "dnxhd_sq":    {{"codec": "dnxhd",     "preset": None,       "bitrate": "115M", "pix_fmt": "yuv422p",     "audio_codec": "pcm_s24le", "audio_bitrate": None,   "ext": ".mov"}},
     "dnxhd_hq":    {{"codec": "dnxhd",     "preset": None,       "bitrate": "175M", "pix_fmt": "yuv422p",     "audio_codec": "pcm_s24le", "audio_bitrate": None,   "ext": ".mov"}},
-    "dnxhd_hqx":   {{"codec": "dnxhd",     "preset": None,       "bitrate": "220M", "pix_fmt": "yuv422p",     "audio_codec": "pcm_s24le", "audio_bitrate": None,   "ext": ".mov"}},
+    # HQX = 10 bits : ffmpeg refuse le DNxHD 10 bits « 220x » en 1080p50 (encodeur non ouvert,
+    # mesuré le 2026-10-11) → DNxHR HQX, défini à toute résolution et toute cadence.
+    "dnxhd_hqx":   {{"codec": "dnxhd",     "preset": None,       "bitrate": None,   "pix_fmt": "yuv422p10le", "audio_codec": "pcm_s24le", "audio_bitrate": None,   "ext": ".mov",
+                     "extra_args": ["-profile:v", "dnxhr_hqx"]}},
 }}
 
 DEFAULT_PROFILE     = str(CONFIG.get("profile") or "proxy")
@@ -187,21 +153,18 @@ state = {{
     "clip_counter":     0,
     "tc_source":        TC_SOURCE,
     "anc_shm":          (CONFIG.get("anc_shm") or "").strip(),
-    "_tc0_frames":      0,
-    "_tc0_time":        0.0,
     "fmt":              None,   # format injecté via POST /input{{format:...}} par l'orchestrateur
 }}
 rec = {{"proc": None}}
 metrics_lock = threading.Lock()
 metrics = {{"recording": False, "plugin_version": PLUGIN_VERSION, "fps": 0.0,
-            "slice_mode": False,    # vrai dès qu'une source TRANCHÉE est effectivement suivie
             "record_error": "",     # dernier arrêt ANORMAL d'ffmpeg (vide = aucun)
             "ffmpeg_log": []}}      # dernières lignes d'erreur d'ffmpeg
 
 # ── Journal d'ffmpeg : il tournait en `stderr=DEVNULL`. Un ffmpeg qui refusait un profil (DNxHD
 # hors 1080, résolution non supportée…) ou mourait en cours de route ne laissait AUCUNE trace, et
 # l'état restait « enregistre » sur un fichier vide. Ses erreurs sont désormais lues, journalisées
-# et publiées ; sa mort est détectée par le segmenteur (cf. _watch_ffmpeg).
+# et publiées ; sa mort arrête la session et se lit dans `record_error` (cf. _writer).
 _FF_TAIL = 30
 
 def _drain_ffmpeg_stderr(proc):
@@ -381,21 +344,6 @@ def _read_anc_tc(name, fps):
             try: rd.close()
             except Exception: pass
 
-def _compute_start_tc_frames(fps):
-    """TC de départ (frames @fps) selon tc_source. Appelé au (re)démarrage d'un enregistrement."""
-    with state_lock:
-        src = state.get("tc_source") or "zero"
-        anc = state.get("anc_shm") or ""
-    if src == "ptp":
-        now = datetime.datetime.now()
-        fr = int(now.microsecond * fps / 1000000) % fps
-        return (now.hour * 3600 + now.minute * 60 + now.second) * fps + fr
-    if src == "anc":
-        got = _read_anc_tc(anc, fps)
-        if got is not None:
-            return got[0]
-    return 0
-
 
 def _make_filename(tpl, counter, profile_name):
     now = datetime.datetime.now()
@@ -403,114 +351,23 @@ def _make_filename(tpl, counter, profile_name):
         .replace("%date%",  now.strftime("%Y%m%d"))
         .replace("%heure%", now.strftime("%H%M%S"))
         .replace("%n%",     "%03d" % counter))
+    # Sous-dossiers permis (« projet/rec_%date% »), sortie de la racine média interdite : `..`,
+    # `.` et les séparateurs de tête sont retirés. Le modèle vient de l'API (/start), donc d'un
+    # appelant — il ne doit pas pouvoir écrire ailleurs que sous MEDIA_ROOT.
+    name = "/".join(x for x in name.replace("\\", "/").split("/") if x not in ("", ".", "..")) or "rec"
     if not name.lower().endswith((".mp4", ".mkv", ".mov")):
         p = PROFILES.get(profile_name) or {{}}
         name += p.get("ext") or ".mp4"
     return name
 
 
-def _build_ffmpeg_cmd(out, profile_name, lyt, start_tc=None):
-    p = PROFILES.get(profile_name) or PROFILES["proxy"]
-    il = lyt.get("interlaced")
-    in_h = lyt["frame_height"] if il else lyt["height"]
-    in_r = lyt["frame_fps"]    if il else lyt["fps"]
-    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-           "-f", "rawvideo", "-pix_fmt", lyt["pix_fmt"],
-           "-s", "%dx%d" % (lyt["width"], in_h),
-           "-r", str(in_r), "-thread_queue_size", "512", "-i", "pipe:0"]
-    for fifo in AUDIO_FIFOS:
-        cmd += ["-f", "f32le", "-ar", str(A_SAMPLE_RATE), "-ac", str(A_CHANNELS),
-                "-thread_queue_size", "512", "-i", fifo]
-    cmd += ["-c:v", p["codec"]]
-    if p["preset"]:
-        cmd += ["-preset", p["preset"]]
-    if p["bitrate"]:
-        cmd += ["-b:v", p["bitrate"]]
-    cmd += ["-pix_fmt", p["pix_fmt"]]
-    if il:
-        # encode ENTRELACÉ (record as-is) : marque l'interlace + DCT/ME entrelacés + ordre de champ
-        cmd += ["-flags", "+ilme+ildct",
-                "-top", "0" if lyt["field_order"] == "bff" else "1",
-                "-field_order", "bb" if lyt["field_order"] == "bff" else "tt"]
-    if p.get("extra_args"):
-        cmd += p["extra_args"]
-    cmd += ["-map", "0:v"]
-    for i in range(AUDIO_COUNT):
-        cmd += ["-map", "%d:a" % (i + 1)]
-    cmd += ["-c:a", p["audio_codec"]]
-    if p["audio_bitrate"]:
-        cmd += ["-b:a", p["audio_bitrate"]]
-    if start_tc:
-        cmd += ["-timecode", start_tc]
-    cmd.append(out)
-    return cmd
-
-
-def _start_record(name_tpl=None, profile_name=None, counter=None):
-    with state_lock:
-        tpl  = name_tpl     or state["name_template"]
-        prof = profile_name or state["profile"]
-        if counter is None:
-            counter = state["clip_counter"] + 1
-        state["clip_counter"] = counter
-        state["profile"]      = prof
-
-    with _lyt_lock:
-        lyt = dict(_cur_lyt)
-
-    filename = _make_filename(tpl, counter, prof)
-    try:
-        os.makedirs(MEDIA_ROOT, exist_ok=True)
-    except Exception:
-        pass
-    out = os.path.join(MEDIA_ROOT, filename)
-
-    for fifo in AUDIO_FIFOS:
-        try:
-            if os.path.exists(fifo):
-                os.remove(fifo)
-            os.mkfifo(fifo)
-        except Exception as e:
-            log("fifo error %s: %s" % (fifo, e), "warning")
-
-    fps = lyt["frame_fps"]   # timecode = cadence TRAME (25 en entrelacé, pas la cadence champ 50)
-    with state_lock:
-        src = state.get("tc_source") or "zero"
-        tc0f = int(state.get("_tc0_frames") or 0); tc0t = float(state.get("_tc0_time") or 0.0)
-    if src == "ptp":
-        start_frames = _compute_start_tc_frames(fps)
-    elif tc0t:
-        start_frames = tc0f + int(round((time.time() - tc0t) * fps))
-    else:
-        start_frames = _compute_start_tc_frames(fps)
-        with state_lock:
-            state["_tc0_frames"] = start_frames; state["_tc0_time"] = time.time()
-    start_tc = _tc_frames_to_str(start_frames, fps)
-
-    cmd = _build_ffmpeg_cmd(out, prof, lyt, start_tc=start_tc)
-    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-    threading.Thread(target=_drain_ffmpeg_stderr, args=(p,), daemon=True).start()
-    with metrics_lock:
-        metrics["record_error"] = ""; metrics["ffmpeg_log"] = []
-    rec["proc"] = p
-    with state_lock:
-        state["recording"]     = True
-        state["file"]          = out
-        state["started"]       = time.time()
-        state["last_start_tc"] = start_tc
-    with metrics_lock:
-        metrics["recording"] = True
-    log("recording [%s] %dx%d@%d%s %s -> %s" % (prof, lyt["width"], lyt["frame_height"],
-        lyt["frame_fps"], "i" if lyt["interlaced"] else "p", lyt["chroma"], out), "info")
-    return out
-
-
-def _write_sidecar(out, prof, started, start_tc, tc_src, lyt):
-    """Écrit un sidecar <fichier>.xml portant les métadonnées du média."""
+def _write_sidecar(out, prof, started, start_tc, tc_src, lyt, dur):
+    """Écrit un sidecar <fichier>.xml portant les métadonnées du média. `dur` = durée du FICHIER
+    (trames écrites / cadence), pas le temps écoulé : un arrêt qui se finalise lentement ne
+    l'allonge pas."""
     try:
         import xml.sax.saxutils as _sx
         esc = _sx.escape
-        dur = max(0.0, time.time() - float(started or time.time()))
         p = PROFILES.get(prof) or {{}}
         created = datetime.datetime.fromtimestamp(float(started or time.time())).isoformat(timespec="seconds")
         xml = (
@@ -536,326 +393,578 @@ def _write_sidecar(out, prof, started, start_tc, tc_src, lyt):
         log("sidecar error: %s" % e, "warning")
 
 
-def _stop_record():
-    p = rec["proc"]
-    rec["proc"] = None
-    with state_lock:
-        state["recording"] = False
-        _out = state.get("file"); _prof = state.get("profile")
-        _started = state.get("started"); _stc = state.get("last_start_tc"); _tcs = state.get("tc_source")
-    with metrics_lock:
-        metrics["recording"] = False
-    if p:
-        try:
-            p.send_signal(signal.SIGINT)
-            p.wait(timeout=5)
-        except Exception:
-            try: p.kill()
-            except Exception: pass
-    if _out and os.path.isfile(_out):
-        with _lyt_lock:
-            lyt = dict(_cur_lyt)
-        _write_sidecar(_out, _prof, _started, _stc, _tcs, lyt)
+# Arrêt PROPRE d'ffmpeg : fin de flux sur chaque entrée (stdin et fifos fermés par leurs
+# écrivains, cf. _PipeWriter), puis attente de la finalisation —
+# vidage de l'encodeur et écriture de l'index du conteneur. Le SIGINT seul ne suffisait pas : le
+# fil de lecture d'ffmpeg restait bloqué sur le tube vidéo jamais fermé, ffmpeg l'attendait, et
+# il était tué au bout de 5 s AVANT d'écrire l'index — tout MP4/MOV arrêté par /stop était
+# illisible (« moov atom not found », mesuré au banc le 2026-10-11).
+_FFMPEG_FINISH_S = 30
 
 
-# ─── segmentation thread ──────────────────────────────────────────────────────
-def _watch_ffmpeg():
-    """ffmpeg mort alors qu'on enregistre → on le DIT (journal + `record_error`) et l'état repasse à
-    « arrêté », au lieu d'afficher un enregistrement qui n'écrit plus rien."""
-    p = rec["proc"]
-    with state_lock:
-        recording = state["recording"]; out = state.get("file")
-    if not (recording and p is not None):
+def _finish_ffmpeg(p):
+    try:
+        p.stdin.close()
+    except Exception:
+        pass
+    try:
+        p.wait(timeout=_FFMPEG_FINISH_S)
         return
-    rc = p.poll()
-    if rc is None:
+    except Exception:
+        pass
+    log("ffmpeg ne s'est pas terminé en %d s après la fin de flux : SIGINT" % _FFMPEG_FINISH_S, "warning")
+    try:
+        p.send_signal(signal.SIGINT)
+        p.wait(timeout=10)
         return
-    with metrics_lock:
-        tail = list(metrics.get("ffmpeg_log") or [])[-3:]
-    msg = "ffmpeg s'est arrêté (code %s) pendant l'enregistrement de %s%s" % (
-        rc, os.path.basename(out or "?"), (" — " + " | ".join(tail)) if tail else "")
-    log(msg, "error")
-    with metrics_lock:
-        metrics["record_error"] = msg
-    _stop_record()
+    except Exception:
+        pass
+    log("ffmpeg tué : le fichier en cours est probablement illisible", "error")
+    try: p.kill()
+    except Exception: pass
 
 
-def segmenter():
-    while True:
-        time.sleep(1)
+def _build_ffmpeg_cmd(out, profile_name, lyt, fifos, start_tc=None):
+    p = PROFILES.get(profile_name) or PROFILES["proxy"]
+    il = lyt.get("interlaced")
+    in_h = lyt["frame_height"] if il else lyt["height"]
+    # Entrées BRUTES décrites entièrement → rien à sonder. Sans `-probesize/-analyzeduration`,
+    # ffmpeg lisait ~3 s de CHAQUE tube audio avant d'ouvrir le suivant (5 Mo à 1,5 Mo/s) : avec
+    # deux pistes, 6,5 s perdues au début de chaque fichier (mesuré au banc le 2026-10-11).
+    nop = ["-probesize", "32", "-analyzeduration", "0"]
+    # File d'entrée AUDIO large : le muxer n'écrit rien tant que l'encodeur vidéo n'a pas sorti sa
+    # première image, et x264 en retient plusieurs dizaines (anticipation, fils). À 25 i/s ce délai
+    # couvre deux fois plus de temps qu'à 50 : les 64 paquets par défaut (~1,4 s d'audio) se
+    # remplissaient avant, ffmpeg cessait de lire l'audio, notre écrivain bloquait sur ce tube et
+    # cessait de nourrir la vidéo — interblocage (1080i25 en proxy, mesuré le 2026-10-11).
+    # Un paquet vidéo pèse une trame (4 à 16 Mo) : sa file reste courte.
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+           "-f", "rawvideo", "-pix_fmt", lyt["pix_fmt"],
+           "-s", "%dx%d" % (lyt["width"], in_h),
+           "-r", "%d/%d" % (lyt["frame_rate"][0], lyt["frame_rate"][1])] + nop + [
+           "-thread_queue_size", "16", "-i", "pipe:0"]
+    for fifo in fifos:
+        cmd += ["-f", "f32le", "-ar", str(A_SAMPLE_RATE), "-ac", str(A_CHANNELS)] + nop + [
+                "-thread_queue_size", "4096", "-i", fifo]
+    cmd += ["-c:v", p["codec"]]
+    if p["preset"]:
+        cmd += ["-preset", p["preset"]]
+    if p["bitrate"]:
+        cmd += ["-b:v", p["bitrate"]]
+    cmd += ["-pix_fmt", p["pix_fmt"]]
+    if il:
+        # encode ENTRELACÉ (record as-is) : marque l'interlace + DCT/ME entrelacés + ordre de champ
+        cmd += ["-flags", "+ilme+ildct",
+                "-top", "0" if lyt["field_order"] == "bff" else "1",
+                "-field_order", "bb" if lyt["field_order"] == "bff" else "tt"]
+    if p.get("extra_args"):
+        cmd += p["extra_args"]
+    cmd += ["-map", "0:v"]
+    for i in range(AUDIO_COUNT):
+        cmd += ["-map", "%d:a" % (i + 1)]
+    cmd += ["-c:a", p["audio_codec"]]
+    if p["audio_bitrate"]:
+        cmd += ["-b:a", p["audio_bitrate"]]
+    if start_tc:
+        cmd += ["-timecode", start_tc]
+    cmd.append(out)
+    return cmd
+
+
+# ─── CAPTURE PAR INDEX ────────────────────────────────────────────────────────
+# Une UNITÉ = UNE trame du fichier (index de trame k ; en entrelacé, les grains-champs 2k et 2k+1)
+# + l'audio de CHAQUE piste pour exactement la même tranche de temps TAI : les échantillons
+# [S(k), S(k+1)) avec S(k) = instant de la trame k × 48 kHz. Les bornes se recouvrent d'une trame à
+# la suivante : rien n'est compté deux fois ni sauté, et la vidéo et l'audio d'un fichier sont
+# CALÉS PAR CONSTRUCTION — même si une source manque, même si l'encodeur décroche.
+#
+# Jusqu'en 0.17.0 la vidéo était cadencée à l'horloge murale (une trame neuve OU un délai écoulé :
+# des doublons), l'audio partait de la tête de son propre flux, et chacun bouchait les trous à sa
+# façon. Mesuré au banc le 2026-10-11 sur 20 s : 673 trames au lieu de 1000, audio de 13,2 s, et le
+# bip 236 à 277 ms AVANT le flash — 68 ms d'écart entre deux pistes portant la MÊME source.
+#
+# Ce qui manque est REMPLACÉ, jamais sauté : trame absente → la précédente (compteur
+# `video_repeated`) ; audio absent → silence (`audio_silence_ms`). Un encodeur trop lent fait
+# déborder la file (bornée en octets) : on jette alors des unités ENTIÈRES (`dropped_frames`) — le
+# fichier raccourcit, mais l'image et le son restent calés.
+#
+# Pas de suivi par tranches (exception à la règle des plugins, assumée) : le fichier s'écrit par
+# trame entière et rien n'est en aval ; lire les bandes au fil de l'eau ne gagnerait rien.
+_UNIT_QUEUE_BYTES = 512 << 20
+_PIPE_QUEUE = 8                       # unités d'avance par tube vers ffmpeg
+# Tubes AUDIO bien plus profonds (~10 s ; 30 à 60 Ko par trame) : l'ordonnanceur d'ffmpeg 7 cesse
+# de lire une entrée trop en avance sur les autres. Tant que x264 n'a pas sorti ses premières
+# images (des dizaines de trames d'anticipation), c'est l'audio qui est en avance : ffmpeg ne le lit
+# plus, et un tube audio court bloquait l'écrivain AVANT qu'il ne serve la vidéo qu'ffmpeg
+# attendait — interblocage en x264 à 25 i/s (1080i25 proxy/mezzanine, mesuré le 2026-10-11 ; les
+# codecs intra n'ont pas ce délai). La vidéo ne doit jamais attendre l'audio.
+_AUDIO_PIPE_QUEUE = 512
+_WAIT_FRAMES = 4                      # attente d'une source en retard avant de remplacer (trames)
+_STALL_S = 10                         # ffmpeg qui n'accepte plus rien : déclaré en échec
+
+def _frame_sample(k, lyt):
+    """Premier échantillon audio (48 kHz, index TAI) de la trame k."""
+    num, den = lyt["frame_rate"]
+    return (k * den * A_SAMPLE_RATE) // num
+
+
+def _frame_time_ns(k, lyt):
+    num, den = lyt["frame_rate"]
+    return (k * den * 1_000_000_000) // num
+
+
+class _PipeWriter:
+    """Un tube vers ffmpeg, servi par SON fil : un fifo qu'ffmpeg n'a pas encore ouvert bloque
+    son seul écrivain, jamais les autres (l'ancien schéma attendait l'ouverture en série)."""
+
+    def __init__(self, opener, label, depth=_PIPE_QUEUE):
+        self.q = queue.Queue(maxsize=depth)
+        self.opener = opener; self.label = label; self.broken = False
+        self.t = threading.Thread(target=self._run, daemon=True, name="pipe-" + label)
+        self.t.start()
+
+    def _run(self):
+        f = None
         try:
-            _watch_ffmpeg()
-        except Exception as e:
-            log("surveillance ffmpeg : %s" % e, "warning")
-        with state_lock:
-            if not state["recording"]:
-                continue
-            seg = state["segment_duration"]
-            if seg <= 0:
-                continue
-            elapsed = time.time() - state["started"]
-            if elapsed < seg:
-                continue
-            tpl  = state["name_template"]
-            prof = state["profile"]
-        _stop_record()
-        time.sleep(0.3)
-        _start_record(name_tpl=tpl, profile_name=prof)
-
-
-# ─── feeders : shm -> ffmpeg ──────────────────────────────────────────────────
-def video_feeder():
-    global _cur_lyt
-    reader = None; cur = None; last_idx = 0
-    interval = 1.0 / _DEFAULT_FPS; next_t = time.time()
-    wrote_idx = 0; last_write = time.time()
-    cnt = 0; start = time.time()
-    prev_lyt_key = None   # (width, height, chroma, bit_depth, fps) — détecte un changement de format
-    # MODE TRANCHE : tampon de trame persistant (assemblage par bandes) + suivi du grain de tête.
-    sl_buf = None; sl_view = None   # bytearray fr_sz + vue numpy ÉCRIVABLE dessus
-    sl_last = -1                    # dernier grain de tête ASSEMBLÉ (complet ou replié)
-    last_fresh_ns = time.time_ns()  # dernier grain frais (watchdog stale du suivi de tête)
-
-    while True:
-        if bus_error.is_set():
-            bus_error.clear()
-            try: reader and reader.close()
-            except Exception: pass
-            reader = None; cur = None
-
-        with state_lock:
-            recording = state["recording"]; want = state["video_shm"]
-
-        with _lyt_lock:
-            lyt = dict(_cur_lyt)
-
-        # ── (ré)ouverture du flux MXL d'entrée ───────────────────────────────
-        if want != cur:
-            try: reader and reader.close()
-            except Exception: pass
-            reader = None; cur = want; last_idx = 0
-            sl_last = -1; last_fresh_ns = time.time_ns()
-        if want and reader is None:
-            try: reader = bobimxl.Reader(_mxl_inst, want)
-            except Exception: reader = None
-
-        # ── format LU DU flow_def (source de vérité côté donnée) ─────────────
-        if reader is not None:
-            _f = reader.format()
-            if _f:
-                _fps = max(1, round(_f["fps_num"] / _f["fps_den"]))   # cadence de GRAIN (champ)
-                _im = _f.get("interlace_mode", "progressive")
-                _ffps = round((_f.get("frame_fps_num") or _f["fps_num"]) /
-                              (_f.get("frame_fps_den") or _f["fps_den"]))
-                new_key = (_f["width"], _f["height"], _f["chroma"], _f["bit_depth"], _fps, _im)
-                if new_key != prev_lyt_key:
-                    lyt = _make_layout(_f["width"], _f["height"], _f["chroma"], _f["bit_depth"], _fps,
-                                       interlace_mode=_im, field_order=_f.get("field_order", ""),
-                                       frame_fps=_ffps)
-                    with _lyt_lock:
-                        _cur_lyt = lyt
-                    # pacing à la cadence TRAME en entrelacé (1 trame fichier = 2 grains-champs)
-                    interval = 1.0 / (lyt["frame_fps"] if lyt["interlaced"] else _fps)
-                    prev_lyt_key = new_key
-
-        # ── lecture de la trame ──────────────────────────────────────────────
-        frame = lyt["empty"]; cur_fi = 0
-        if reader is not None and SLICE_MODE and not lyt["interlaced"]:
-            # ─── MODE TRANCHE : SUIVRE le grain de TÊTE par tranches (pattern pyramide) ───
-            # Les bandes sont copiées dans sl_buf au fil de leur arrivée ; à la fin le tampon
-            # porte une trame COMPLÈTE, livrée au muxer comme aujourd'hui (aucun changement
-            # de format ni de timestamps — le pacing/push en aval est inchangé).
-            if sl_buf is None or len(sl_buf) != lyt["fr_sz"]:
-                sl_buf = bytearray(lyt["empty"][:lyt["fr_sz"]])
-                sl_view = np.frombuffer(sl_buf, dtype=np.uint8)   # vue écrivable (bytearray)
-                sl_last = -1
+            f = self.opener()
+            while True:
+                b = self.q.get()
+                if b is None:
+                    break
+                f.write(b)
+        except (BrokenPipeError, ValueError, OSError) as e:
+            log("tube %s fermé côté ffmpeg : %s" % (self.label, e), "warning")
+            self.broken = True
+            while self.q.get() is not None:   # vider jusqu'à la fin pour ne bloquer personne
+                pass
+        finally:
             try:
-                h = reader.head_index()
-                if h != bobimxl.MXL_UNDEFINED_INDEX and h > 0:
-                    if h < sl_last:            # producteur recréé (index reparti en arrière)
-                        sl_last = -1
-                    if h != sl_last:
-                        # 1ʳᵉ tranche du grain de tête ; pas encore là ou flux sans le patch
-                        # slices → repli get_latest (grain complet, boucle dégénérée).
-                        got = reader.get_slice(h, 1, timeout_ns=2_000_000)
-                        if got is None:
-                            got = reader.get_latest()
-                        if (got is not None and got[0] != sl_last
-                                and got[2].size >= lyt["fr_sz"]):
-                            gidx, gi_s, sview = got   # vue ZÉRO-COPIE (jamais lue au-delà du valide)
-                            total = max(1, int(gi_s.totalSlices or 1))
-                            islh  = max(1, lyt["height"] // total)   # lignes source par tranche
-                            valid = max(1, int(gi_s.validSlices or 1))
-                            if total > 1:
-                                with metrics_lock: metrics["slice_mode"] = True
-                            # Budget d'attente TOTAL ≈ 1,5 période : une source en retard ne
-                            # bloque jamais le pacing au-delà d'une demi-trame après le nominal.
-                            deadl = time.monotonic_ns() + int(1.5e9 * interval)
-                            written = 0
-                            for j in range(1, total + 1):
-                                if j > valid:
-                                    left = deadl - time.monotonic_ns()
-                                    g = (reader.get_slice(gidx, j, timeout_ns=max(1, left))
-                                         if left > 0 else None)
-                                    if g is not None:
-                                        valid = max(j, int(g[1].validSlices or j))
-                                    else:
-                                        # Budget épuisé / producteur en retard → REPLI : compléter
-                                        # depuis le grain COMPLET précédent (léger tearing d'UNE
-                                        # image) ; sinon le bas du tampon garde la trame précédente.
-                                        gp = (reader.get(gidx - 1, timeout_ns=2_000_000)
-                                              if gidx > 0 else None)
-                                        if gp is not None and gp[2].size >= lyt["fr_sz"]:
-                                            written = _copy_band(sl_view, gp[2], written,
-                                                                 lyt["height"], lyt)
-                                        break
-                                # Tranche source j dispo : lignes [0, sr) valides sur les 3 plans
-                                # → copie IDENTITÉ du delta, bornée au multiple de lignes chroma.
-                                sr = min(lyt["height"], j * islh); sr -= sr % lyt["ch"]
-                                written = _copy_band(sl_view, sview, written, sr, lyt)
-                            sl_last = gidx; last_idx = gidx
-                            last_fresh_ns = time.time_ns()
-                    elif (time.time_ns() - last_fresh_ns) > _STALE_REOPEN_NS:
-                        # Watchdog : source figée trop longtemps → rouvrir le Reader (shm recréé
-                        # sous le même nom). GC ENTRE close et reopen (parade générique du piège
-                        # des générations, motif pyramide) : sans GC le flux périmé reste
-                        # résolvable par nom et le reopen retombe sur L'ORPHELIN → gel permanent.
-                        try: reader.close()
-                        except Exception: pass
-                        try: _mxl_inst.garbage_collect()
-                        except Exception: pass
-                        try: reader = bobimxl.Reader(_mxl_inst, want)
-                        except Exception: reader = None; cur = None
-                        last_fresh_ns = time.time_ns()
+                if f: f.close()
             except Exception:
-                try: reader and reader.close()
-                except Exception: pass
-                reader = None; cur = None
-            if sl_last > 0:
-                # trame assemblée courante (le pacing en aval répète la dernière trame si figé)
-                frame = sl_buf; cur_fi = sl_last
-        elif reader is not None:
-            try:
-                got = reader.get_latest()
-                if got is not None and len(got[2]) == lyt["fr_sz"]:
-                    if lyt["interlaced"]:
-                        # record as-is : apparier les 2 grains-champs de la DERNIÈRE trame complète
-                        # (index pair = 1er champ). fi = (L-1)//2 garantit les 2 champs écrits.
-                        L = got[0]; fi = (L - 1) // 2
-                        if fi >= 0:
-                            g0 = reader.get(2 * fi); g1 = reader.get(2 * fi + 1)
-                            if (g0 is not None and g1 is not None
-                                    and len(g0[2]) == lyt["fr_sz"] and len(g1[2]) == lyt["fr_sz"]):
-                                frame = _weave_fields(bytes(g0[2]), bytes(g1[2]), lyt)
-                                last_idx = L; cur_fi = fi
-                    else:
-                        frame = bytes(got[2]); last_idx = got[0]; cur_fi = got[0]
-            except Exception:
-                try: reader.close()
-                except Exception: pass
-                reader = None; cur = None
-        now = time.time()
-        p = rec["proc"]
-
-        def _push():
-            nonlocal cnt
-            try:
-                p.stdin.write(frame); p.stdin.flush()
-                cnt += 1
-                with metrics_lock:
-                    el = time.time() - start
-                    if el > 0: metrics["fps"] = round(cnt / el, 1)
-            except (BrokenPipeError, ValueError):
                 pass
 
-        if not (recording and p is not None and p.stdin is not None):
-            cnt = 0; start = time.time(); next_t = now
-            wrote_idx = cur_fi; last_write = now
-            time.sleep(0.001); continue
 
-        if GENLOCK:
-            new = (cur_fi != 0 and cur_fi != wrote_idx)
-            due = (now - last_write) >= interval
-            if new or due:
-                _push(); last_write = now
-                if new: wrote_idx = cur_fi
-        else:
-            if now >= next_t:
-                _push()
-                next_t += interval
-                if next_t < now: next_t = now + interval
+class _Segment:
+    """Un fichier : un ffmpeg + ses tubes. Commence à la trame `k_start`."""
+
+    def __init__(self, sess, k_start, counter):
+        self.sess = sess; self.k_start = k_start; self.frames = 0
+        lyt = sess.lyt
+        self.name = _make_filename(sess.tpl, counter, sess.profile)
+        self.path = os.path.join(MEDIA_ROOT, self.name)
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        except OSError as e:
+            log("dossier de %s : %s" % (self.name, e), "warning")
+        self.tc = _tc_frames_to_str(sess.tc_at(k_start), lyt["frame_fps"])
+        self.fifos = _fifo_paths(counter)
+        for fifo in self.fifos:
+            try:
+                if os.path.exists(fifo):
+                    os.remove(fifo)
+                os.mkfifo(fifo)
+            except Exception as e:
+                log("fifo %s : %s" % (fifo, e), "warning")
+        self.proc = subprocess.Popen(_build_ffmpeg_cmd(self.path, sess.profile, lyt, self.fifos, start_tc=self.tc),
+                                     stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+        threading.Thread(target=_drain_ffmpeg_stderr, args=(self.proc,), daemon=True).start()
+        self.pipes = [_PipeWriter(lambda: self.proc.stdin, "vidéo")]
+        for i, fifo in enumerate(self.fifos):
+            self.pipes.append(_PipeWriter(lambda f=fifo: self._open_fifo(f), "audio %d" % (i + 1),
+                                          depth=_AUDIO_PIPE_QUEUE))
+        self.started = time.time()
+        log("enregistrement [%s] %dx%d@%s%s %s TC %s → %s" % (
+            sess.profile, lyt["width"], lyt["frame_height"], "%d/%d" % lyt["frame_rate"],
+            "i" if lyt["interlaced"] else "p", lyt["chroma"], self.tc, self.path), "info")
+
+    def _open_fifo(self, path):
+        """Ouvre un fifo en écriture dès qu'ffmpeg l'a ouvert en lecture — et ABANDONNE s'il meurt
+        avant. Un `open()` bloquant attendait pour toujours un ffmpeg mort au démarrage (profil
+        refusé) : la file du tube se remplissait, l'écrivain se bloquait, `/stop` ne répondait
+        plus, et l'état restait « enregistre » (mesuré au banc le 2026-10-11)."""
+        while True:
+            try:
+                fd = os.open(path, os.O_WRONLY | os.O_NONBLOCK)
+                os.set_blocking(fd, True)
+                return os.fdopen(fd, "wb")
+            except OSError as e:
+                if e.errno != 6:              # ENXIO : pas encore de lecteur
+                    raise
+            if self.dead():
+                raise BrokenPipeError("ffmpeg terminé avant d'ouvrir %s" % path)
+            time.sleep(0.01)
+
+    def write(self, unit):
+        """False si ffmpeg est mort — ou BLOQUÉ : s'il n'accepte plus rien pendant _STALL_S, il est
+        tué, et la session s'arrête sur une erreur au lieu de se figer (un interblocage restait
+        sinon invisible : état « enregistre », trames jetées, /stop sans réponse)."""
+        _k, vb, abs_ = unit
+        for pw, b in zip(self.pipes, [vb] + list(abs_)):
+            t_wait = time.monotonic()
+            while True:
+                try:
+                    pw.q.put(b, timeout=0.2); break
+                except queue.Full:
+                    if self.dead():
+                        return False
+                    if time.monotonic() - t_wait > _STALL_S:
+                        log("ffmpeg n'accepte plus rien sur le tube %s depuis %d s : arrêt forcé" % (
+                            pw.label, _STALL_S), "error")
+                        with metrics_lock:
+                            metrics["ffmpeg_log"] = (metrics["ffmpeg_log"] + [
+                                "bloqué %d s sur le tube %s" % (_STALL_S, pw.label)])[-_FF_TAIL:]
+                        try: self.proc.kill()
+                        except Exception: pass
+                        return False
+        self.frames += 1
+        return True
+
+    def dead(self):
+        return self.proc.poll() is not None
+
+    def finish(self):
+        """Fin de flux sur chaque tube, attente de la finalisation d'ffmpeg, puis sidecar."""
+        for pw in self.pipes:
+            pw.q.put(None)
+        for pw in self.pipes:
+            pw.t.join(timeout=_FFMPEG_FINISH_S)
+        _finish_ffmpeg(self.proc)
+        rc = self.proc.returncode
+        for fifo in self.fifos:
+            try: os.remove(fifo)
+            except OSError: pass
+        if os.path.isfile(self.path):
+            _write_sidecar(self.path, self.sess.profile, self.started, self.tc, self.sess.tc_source,
+                           self.sess.lyt, self.frames / self.sess.lyt["frame_fps_f"])
+        log("fichier clos : %s — %d trames, ffmpeg code %s" % (self.name, self.frames, rc),
+            "info" if rc == 0 else "error")
+        return rc
+
+
+class _Session:
+    """Un enregistrement : capture (fil 1) → file bornée → écriture/segmentation (fil 2)."""
+
+    def __init__(self, profile, tpl, seg_s, tc_source):
+        self.profile = profile; self.tpl = tpl; self.seg_s = seg_s; self.tc_source = tc_source
+        self.stop_evt = threading.Event(); self.done = threading.Event()
+        self.q = collections.deque(); self.q_bytes = 0; self.cv = threading.Condition()
+        self.seg = None; self.counter = 0
+        self.cut_req = False             # /cut : le fichier suivant s'ouvre à la prochaine trame
+        self.lyt = None; self.k0 = None; self.tc0 = 0
+        self.err = ""
+
+    # TC de la trame k : celui du départ + trames écoulées ; « ptp » = heure du jour de la trame.
+    def tc_at(self, k):
+        if self.tc_source == "ptp":
+            return _tod_frames(_frame_time_ns(k, self.lyt), self.lyt["frame_fps"])
+        return self.tc0 + (k - self.k0)
+
+    def push(self, unit, nbytes):
+        with self.cv:
+            if self.q_bytes + nbytes > _UNIT_QUEUE_BYTES:
+                _count("dropped_frames")
+                return
+            self.q.append((unit, nbytes)); self.q_bytes += nbytes
+            self.cv.notify()
+
+
+def _count(key, n=1):
+    with metrics_lock:
+        metrics[key] = metrics.get(key, 0) + n
+
+
+def _tod_frames(t_tai_ns, fps):
+    """Heure du jour (fuseau du conteneur ou `tz`) de l'instant TAI → trames @fps."""
+    utc = t_tai_ns / 1e9 - float(CONFIG.get("tai_utc_offset_s") or 37)
+    try:
+        from zoneinfo import ZoneInfo
+        dt = datetime.datetime.fromtimestamp(utc, ZoneInfo(CONFIG.get("tz"))) if CONFIG.get("tz") \
+            else datetime.datetime.fromtimestamp(utc)
+    except Exception:
+        dt = datetime.datetime.fromtimestamp(utc)
+    return (dt.hour * 3600 + dt.minute * 60 + dt.second) * fps + int(dt.microsecond * fps / 1_000_000)
+
+
+def _open_inputs():
+    with state_lock:
+        vname = state["video_shm"]
+        anames = [state.get("audio_shm_%d" % (i + 1), "") for i in range(AUDIO_COUNT)]
+    vr = None
+    try:
+        vr = bobimxl.Reader(_mxl_inst, vname) if vname else None
+    except Exception as e:
+        log("entrée vidéo %r indisponible : %s" % (vname, e), "warning")
+    ars = []
+    for a in anames:
+        try:
+            ar = bobimxl.AudioReader(_mxl_inst, a) if a else None
+        except Exception as e:
+            log("entrée audio %r indisponible : %s" % (a, e), "warning"); ar = None
+        if ar is not None:
+            ar.offset = _audio_index_offset(ar)
+        ars.append(ar)
+    return vname, vr, anames, ars
+
+
+# Index audio NORMATIF = instant TAI × 48 kHz. Un producteur qui compte librement (avsync en mode
+# « bip » jusqu'en 0.24.1 : millisecondes depuis SON démarrage — 3,4 jours d'écart mesurés le
+# 2026-10-11) ne peut pas être lu à l'instant de la trame : on mesure une fois l'écart entre sa tête
+# et l'horloge, et on le DIT. Le calage devient alors celui de l'écriture du producteur, pas celui
+# du temps de la trame — approximatif, à quelques ms près.
+_AUDIO_TAI_TOLERANCE = 2 * A_SAMPLE_RATE
+
+
+def _audio_index_offset(ar):
+    try:
+        head = int(ar.head_index())
+    except Exception:
+        return 0
+    if head == bobimxl.MXL_UNDEFINED_INDEX:
+        return 0
+    off = head - (bobimxl.now_tai() * A_SAMPLE_RATE) // 1_000_000_000
+    if abs(off) <= _AUDIO_TAI_TOLERANCE:
+        return 0
+    log("entrée audio %r : index NON dérivé du temps TAI (écart %.1f s) — calage sur sa tête, "
+        "approximatif" % (ar.name, off / A_SAMPLE_RATE), "warning")
+    with metrics_lock:
+        metrics.setdefault("audio_free_index", [])
+        if ar.name not in metrics["audio_free_index"]:
+            metrics["audio_free_index"].append(ar.name)
+    return off
+
+
+def _layout_from(vr):
+    f = vr.format() if vr is not None else None
+    if not f:
+        return None
+    im = f.get("interlace_mode", "progressive")
+    fnum = int(f.get("frame_fps_num") or f["fps_num"]); fden = int(f.get("frame_fps_den") or f["fps_den"])
+    lyt = _make_layout(f["width"], f["height"], f["chroma"], f["bit_depth"],
+                       max(1, round(f["fps_num"] / f["fps_den"])), interlace_mode=im,
+                       field_order=f.get("field_order", ""), frame_fps=fnum / fden)
+    lyt["frame_rate"] = (fnum, fden)
+    lyt["frame_fps_f"] = fnum / fden
+    return lyt
+
+
+def _get_grain(vr, idx, deadline_ns, size):
+    """Grain `idx` complet, en attendant jusqu'à l'échéance TAI. None si absent/trop tard."""
+    while True:
+        left = deadline_ns - bobimxl.now_tai()
+        if left <= 0:
+            return None
+        try:
+            g = vr.get(idx, timeout_ns=min(left, 50_000_000))
+        except Exception:
+            return None
+        if g is not None:
+            return bytes(g[2][:size]) if g[2].size >= size else None
+        try:
+            if vr.head_index() > idx + 1:     # dépassé sans être lisible : écrasé ou bouche-trou
+                return None
+        except Exception:
+            return None
+
+
+def _get_audio(ar, s0, n, deadline_ns):
+    """Échantillons [s0, s0+n) (n, 8) float32, en attendant jusqu'à l'échéance. None sinon."""
+    while True:
+        try:
+            r = ar.read_from(s0, n)
+        except Exception:
+            return None
+        if r is not None:
+            if r.shape[1] != A_CHANNELS:      # flux à moins (ou plus) de 8 canaux → 8 exactement
+                o = np.zeros((n, A_CHANNELS), dtype=np.float32)
+                c = min(A_CHANNELS, r.shape[1]); o[:, :c] = r[:, :c]; r = o
+            return r
+        try:
+            if ar.head_index() >= s0 + n + A_SAMPLE_RATE:   # passé depuis longtemps : perdu
+                return None
+        except Exception:
+            return None
+        if bobimxl.now_tai() >= deadline_ns:
+            return None
         time.sleep(0.001)
 
 
-def audio_feeder(fifo_idx=0):
-    shm_key = "audio_shm_%d" % (fifo_idx + 1)
-    fifo_path = AUDIO_FIFOS[fifo_idx]
-    while True:
-        p = rec["proc"]
+def _capture(sess):
+    """Fil 1 : lit la trame k et son audio dans le bus MXL, dans l'ordre des index, sans jamais
+    en sauter un ; remplace ce qui manque. S'arrête sur `stop_evt` entre deux trames."""
+    vname, vr, anames, ars = _open_inputs()
+    lyt = sess.lyt
+    il = lyt["interlaced"]
+    k = sess.k0
+    last = lyt["empty"]
+    period = _frame_time_ns(1, lyt)
+    win_t = time.time(); win_n = 0
+    while not sess.stop_evt.is_set():
+        # Recâblage à chaud : les index étant des instants TAI, la nouvelle source se lit à la
+        # même trame k (producteurs genlockés).
         with state_lock:
-            recording = state["recording"]; want = state.get(shm_key, "")
-        if not recording or p is None:
-            time.sleep(0.05); continue
-        try:
-            fifo = open(fifo_path, "wb")
-        except Exception:
-            time.sleep(0.2); continue
-        # Entrée audio = FLUX MXL float32 (bobimxl.AudioReader), lu GAPLESS (cf. streamer) : suivi de
-        # position `pos` par blocs de 1 ms, resync sur head au décrochage, SILENCE cadencé sinon.
-        ar = None; pos = None; last_try = 0.0
-        sil_start = time.monotonic(); sil_written = 0
-        try:
-            while True:
-                with state_lock:
-                    recording = state["recording"]; want = state.get(shm_key, "")
-                if not recording or rec["proc"] is None:
-                    break
-                if (ar is None or ar.name != want) and (time.monotonic() - last_try) > 1.0:
-                    last_try = time.monotonic()
-                    if ar is not None:
-                        try: ar.close()
-                        except Exception: pass
-                    try: ar = bobimxl.AudioReader(_mxl_inst, want) if want else None
-                    except Exception: ar = None
-                    pos = None
-                wrote_real = False
-                if ar is not None:
-                    try:
-                        head = ar.head_index()
-                    except Exception:
-                        try: ar.close()
-                        except Exception: pass
-                        ar = None; head = bobimxl.MXL_UNDEFINED_INDEX
-                    if ar is not None and head != bobimxl.MXL_UNDEFINED_INDEX:
-                        if pos is None:
-                            pos = head
-                        guard = 0
-                        while pos <= head and guard < 512:
-                            r = ar.read_from(pos, A_BLOCK)
-                            if r is None:
-                                if pos < head:
-                                    pos = head; continue
-                                break
-                            fifo.write(r.tobytes())   # (n,8) float32 contigu = f32le entrelacé
-                            pos += A_BLOCK; wrote_real = True; guard += 1
-                        if wrote_real:
-                            fifo.flush()
-                            sil_start = time.monotonic(); sil_written = 0
-                if wrote_real:
-                    time.sleep(0.0005)
-                else:
-                    due = int((time.monotonic() - sil_start) * 1000)
-                    guard = 0
-                    while sil_written < due and guard < 1000:
-                        fifo.write(bytes(A_CHUNK_SIZE)); sil_written += 1; guard += 1
-                    fifo.flush(); time.sleep(0.004)
-        except (BrokenPipeError, ValueError):
-            pass
-        finally:
-            for c in (fifo, ar):
-                try:
-                    if c: c.close()
+            want_v = state["video_shm"]
+            want_a = [state.get("audio_shm_%d" % (i + 1), "") for i in range(AUDIO_COUNT)]
+        if bus_error.is_set() or want_v != vname or want_a != anames:
+            bus_error.clear()
+            for r in [vr] + ars:
+                try: r and r.close()
                 except Exception: pass
+            vname, vr, anames, ars = _open_inputs()
+        deadline = _frame_time_ns(k + 1, lyt) + _WAIT_FRAMES * period
+        # ── vidéo ──
+        vb = None
+        if vr is not None:
+            if il:
+                a = _get_grain(vr, 2 * k, deadline, lyt["fr_sz"])
+                b = _get_grain(vr, 2 * k + 1, deadline, lyt["fr_sz"]) if a is not None else None
+                vb = _weave_fields(a, b, lyt) if (a is not None and b is not None) else None
+            else:
+                vb = _get_grain(vr, k, deadline, lyt["fr_sz"])
+        if vb is None:
+            vb = last
+            if vr is not None:
+                _count("video_repeated")
+        last = vb
+        # ── audio : la même tranche de temps, sur chaque piste ──
+        s0 = _frame_sample(k, lyt); n = _frame_sample(k + 1, lyt) - s0
+        abs_ = []
+        for i, ar in enumerate(ars):
+            r = _get_audio(ar, s0 + ar.offset, n, deadline) if ar is not None else None
+            if r is None:
+                r = np.zeros((n, A_CHANNELS), dtype=np.float32)
+                if ar is not None:
+                    with metrics_lock:
+                        sil = metrics.setdefault("audio_silence_ms", [0] * AUDIO_COUNT)
+                        sil[i] += n * 1000 // A_SAMPLE_RATE
+            abs_.append(r.tobytes())
+        sess.push((k, vb, abs_), len(vb) + sum(len(x) for x in abs_))
+        win_n += 1
+        lat = (bobimxl.now_tai() - _frame_time_ns(k + 1, lyt)) / 1e6
+        if time.time() - win_t >= 1.0:
+            with metrics_lock:
+                metrics["fps"] = round(win_n / (time.time() - win_t), 1)
+                metrics["capture_latency_ms"] = round(lat, 1)
+                metrics["queue_frames"] = len(sess.q)
+            win_t = time.time(); win_n = 0
+        k += 1
+    for r in [vr] + ars:
+        try: r and r.close()
+        except Exception: pass
+    with sess.cv:
+        sess.q.append((None, 0)); sess.cv.notify()
+
+
+def _writer(sess):
+    """Fil 2 : file → fichier courant ; change de fichier sur une frontière de trame exacte
+    (segmentation sans trou : la trame K ouvre le fichier suivant, l'audio suit la même borne)."""
+    seg_frames = int(round(sess.seg_s * sess.lyt["frame_fps_f"])) if sess.seg_s > 0 else 0
+    closing = []
+    try:
+        while True:
+            with sess.cv:
+                while not sess.q:
+                    sess.cv.wait(0.5)
+                unit, nb = sess.q.popleft(); sess.q_bytes -= nb
+            if unit is None:
+                break
+            k = unit[0]
+            if sess.seg is not None and sess.seg.dead():
+                rc = sess.seg.proc.returncode
+                with metrics_lock:
+                    tail = list(metrics.get("ffmpeg_log") or [])[-3:]
+                sess.err = "ffmpeg s'est arrêté (code %s) pendant %s%s" % (
+                    rc, sess.seg.name, (" — " + " | ".join(tail)) if tail else "")
+                log(sess.err, "error")
+                sess.stop_evt.set()
+                break
+            cut = sess.cut_req
+            if sess.seg is None or cut or (seg_frames and k - sess.seg.k_start >= seg_frames):
+                sess.cut_req = False
+                if sess.seg is not None:
+                    old = sess.seg
+                    t = threading.Thread(target=old.finish, daemon=True); t.start(); closing.append(t)
+                sess.counter += 1
+                sess.seg = _Segment(sess, k, sess.counter)
+                with state_lock:
+                    state["file"] = sess.seg.path; state["clip_counter"] = sess.counter
+                    state["last_start_tc"] = sess.seg.tc
+            if not sess.seg.write(unit):
+                continue                      # ffmpeg mort : constaté au tour suivant (dead())
+    finally:
+        if sess.seg is not None:
+            sess.seg.finish()
+        for t in closing:
+            t.join(timeout=_FFMPEG_FINISH_S + 15)
+        with metrics_lock:
+            metrics["record_error"] = sess.err
+        sess.done.set()
+
+
+rec = {{"sess": None}}
+
+
+def _start_record(profile_name=None, name_tpl=None, seg_s=None, tc_source=None):
+    with state_lock:
+        sess = _Session(profile_name or state["profile"], name_tpl or state["name_template"],
+                        state["segment_duration"] if seg_s is None else seg_s,
+                        tc_source or state.get("tc_source") or "zero")
+        vname = state["video_shm"]
+    if not vname:
+        return None, "aucune entrée vidéo câblée"
+    try:
+        vr = bobimxl.Reader(_mxl_inst, vname)
+    except Exception as e:
+        return None, "entrée vidéo %r indisponible (%s)" % (vname, e)
+    try:
+        lyt = _layout_from(vr)
+        h = vr.head_index()
+    finally:
+        vr.close()
+    if lyt is None or h == bobimxl.MXL_UNDEFINED_INDEX:
+        return None, "entrée vidéo %r sans format ou sans trame" % vname
+    sess.lyt = lyt
+    # 1re trame : la prochaine COMPLÈTE après la tête (en entrelacé, la prochaine paire 2k, 2k+1).
+    sess.k0 = (h // 2 + 1) if lyt["interlaced"] else (h + 1)
+    if sess.tc_source == "anc":
+        with state_lock:
+            anc = state.get("anc_shm") or ""
+        got = _read_anc_tc(anc, lyt["frame_fps"])
+        sess.tc0 = got[0] if got else 0
+    with _lyt_lock:
+        global _cur_lyt
+        _cur_lyt = lyt
+    with metrics_lock:
+        for key in ("video_repeated", "dropped_frames"):
+            metrics[key] = 0
+        metrics["audio_free_index"] = []
+        metrics["audio_silence_ms"] = [0] * AUDIO_COUNT
+        metrics["record_error"] = ""; metrics["ffmpeg_log"] = []; metrics["recording"] = True
+    with state_lock:
+        state["recording"] = True; state["started"] = time.time(); state["profile"] = sess.profile
+    rec["sess"] = sess
+    threading.Thread(target=_capture, args=(sess,), daemon=True, name="capture").start()
+    threading.Thread(target=_writer, args=(sess,), daemon=True, name="writer").start()
+    threading.Thread(target=_watch_session, args=(sess,), daemon=True).start()
+    return sess, ""
+
+
+def _watch_session(sess):
+    """Fin de session (arrêt demandé OU ffmpeg mort) → l'état repasse à « arrêté »."""
+    sess.done.wait()
+    if rec["sess"] is sess:
+        rec["sess"] = None
+        with state_lock:
+            state["recording"] = False
+        with metrics_lock:
+            metrics["recording"] = False; metrics["fps"] = 0.0
+
+
+def _stop_record():
+    sess = rec["sess"]
+    if sess is None:
+        return
+    sess.stop_evt.set()
+    sess.done.wait(timeout=_FFMPEG_FINISH_S + 20)
 
 
 # ─── HTTP : :8080 metrics + :8082 control ─────────────────────────────────────
@@ -896,6 +1005,14 @@ class ControlHandler(BaseHTTPRequestHandler):
                 "mxl_lib":          _mxl_lib_state(),
                 "recording":        s["recording"],
                 "record_error":     metrics.get("record_error", ""),   # arrêt anormal d'ffmpeg
+                # Ce que la capture a dû REMPLACER — rien de tout cela ne casse le calage A/V, mais
+                # le fichier ne contient pas ce qui manquait (cf. « CAPTURE PAR INDEX »).
+                "fps":              metrics.get("fps", 0.0),
+                "video_repeated":   metrics.get("video_repeated", 0),
+                "dropped_frames":   metrics.get("dropped_frames", 0),
+                "audio_silence_ms": list(metrics.get("audio_silence_ms") or []),
+                "audio_free_index": list(metrics.get("audio_free_index") or []),
+                "capture_latency_ms": metrics.get("capture_latency_ms"),
                 "ffmpeg_log":       list(metrics.get("ffmpeg_log") or [])[-10:],
                 "file":             s["file"],
                 "duration_s":       round(dur, 1),
@@ -978,7 +1095,7 @@ class ControlHandler(BaseHTTPRequestHandler):
                         state["fmt"] = body["format"]
             self._reply(200, {{"ok": True}})
         elif self.path == "/start":
-            if rec["proc"] is not None:
+            if rec["sess"] is not None:
                 self._reply(200, {{"ok": True, "already": True}}); return
             with state_lock:
                 if body.get("profile") in PROFILES:
@@ -990,12 +1107,33 @@ class ControlHandler(BaseHTTPRequestHandler):
                 if body.get("tc_source") in ("zero", "anc", "ptp"):
                     state["tc_source"] = body["tc_source"]
                 state["clip_counter"] = 0
-                state["_tc0_time"] = 0.0
-            out = _start_record(counter=1)
-            self._reply(200, {{"ok": True, "file": out}})
+            sess, err = _start_record()
+            if sess is None:
+                log("enregistrement refusé : %s" % err, "warning")
+                self._reply(409, {{"ok": False, "error": err}}); return
+            # Le 1er fichier s'ouvre à la 1re trame capturée (une période) : on l'attend pour le nommer.
+            t_end = time.time() + 2.0
+            while sess.seg is None and not sess.done.is_set() and time.time() < t_end:
+                time.sleep(0.01)
+            self._reply(200, {{"ok": True, "file": sess.seg.path if sess.seg else "",
+                               "error": sess.err}})
         elif self.path == "/stop":
             _stop_record()
             self._reply(200, {{"ok": True}})
+        elif self.path == "/cut":
+            # Nouveau fichier SANS TROU : le fichier en cours se clôt sur une frontière de trame et
+            # le suivant reprend à la trame d'après (même mécanisme que la segmentation). L'ancien
+            # « nouveau clip » de l'interface faisait /stop puis /start : un trou de ~0,5 s.
+            sess = rec["sess"]
+            if sess is None:
+                self._reply(409, {{"ok": False, "error": "pas d'enregistrement en cours"}}); return
+            prev = sess.seg.path if sess.seg else ""
+            sess.cut_req = True
+            t_end = time.time() + 2.0
+            while sess.cut_req and not sess.done.is_set() and time.time() < t_end:
+                time.sleep(0.01)
+            time.sleep(0.05)
+            self._reply(200, {{"ok": True, "closed": prev, "file": sess.seg.path if sess.seg else ""}})
         elif self.path == "/clips/delete":
             name = (body.get("name") or "").strip()
             if not name or os.sep in name or name.startswith("."):
@@ -1029,10 +1167,6 @@ except Exception: pass
 
 threading.Thread(target=lambda: HTTPServer(("0.0.0.0", 8080), MetricsHandler).serve_forever(), daemon=True).start()
 threading.Thread(target=lambda: HTTPServer(("0.0.0.0", 8082), ControlHandler).serve_forever(), daemon=True).start()
-threading.Thread(target=video_feeder, daemon=True).start()
-for _i in range(AUDIO_COUNT):
-    threading.Thread(target=audio_feeder, args=(_i,), daemon=True).start()
-threading.Thread(target=segmenter, daemon=True).start()
 
 while True:
     time.sleep(1)

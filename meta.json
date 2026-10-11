@@ -1,7 +1,15 @@
 {
-  "version": "0.19.0",
+  "version": "0.20.0",
   "date": "2026-10-11",
   "changes": {
+    "★ Fichier lisible pendant l'enregistrement : MOV fragmenté ou MXF growing (0.20.0)": [
+      "★ Nouveau réglage « Lisible pendant l'enregistrement » (interface, `growing` = mov | mxf à /start, en config et en action de macro) : le fichier peut être ouvert PENDANT qu'il s'écrit — montage en cours d'enregistrement (Edit While Ingest), relecture en différé par le player 0.28. Un MP4/MOV classique n'a son index qu'à la fin : illisible avant /stop.",
+      "MOV = MOV fragmenté (en-tête en tête, un fragment par seconde ; en x264, GOP d'une seconde et un fragment par GOP, pour qu'un seek tombe sur une image clé). MXF = MXF OP1a d'ffmpeg (partitions de corps avec index au fil de l'eau, en-tête clos à la fin).",
+      "Codecs PAR FORMAT, mesurés le 2026-10-11 (relecture GStreamer 1.26.2 pendant l'écriture, seek compris) : x264 → MOV seulement (le MXF n'admet pas l'AAC, et un seek dans un MXF H.264 en GOP long fait planter mxfdemux, même sur un fichier clos) ; FFV1 → MXF seulement (avdec_ffv1 ne décode rien d'un FFV1 en MOV) ; ProRes, DNxHD/HR → les deux. Une combinaison impossible est REFUSÉE (409 + message), l'interface grise le format indisponible et, si le profil change, garde l'intention dans le format permis en le disant.",
+      "★ Calage : le premier essai en MOV fragmenté sortait le proxy à −18 ms (bip avant le flash) — avec un en-tête vide, les listes d'édition qui compensent les images B et l'amorce AAC disparaissaient. `delay_moov` en x264 : 0,0 ms. Mesuré sur 16 s en 1080p50, deux pistes, sur proxy/mezzanine (MOV), ProRes HQ et DNxHR HQX (MOV), DNxHD HQ, FFV1 et ProRes 422 (MXF) : 802 trames, audio de même durée, A/V 0,0 ms ; à mi-parcours, le fichier se relit déjà (ffprobe).",
+      "Le sidecar `<fichier>.xml` porte `<status>` (recording | closed) et la durée atteinte, réécrit chaque seconde pendant l'écriture et de façon ATOMIQUE (fichier temporaire + rename) — c'est le signal que suit le player. Il passe à « closed » même si ffmpeg a échoué : rien ne s'écrira plus.",
+      "Bibliothèque : les .mxf sont listés."
+    ],
     "★ Enregistrement en boucle (0.19.0)": [
       "★ Boucle : ne garder que les N dernières minutes (5 / 15 / 30 / 60 dans l'interface, `loop_minutes` à /start ou en config, minutes fractionnaires acceptées). L'enregistrement est segmenté automatiquement (un dixième de la fenêtre, entre 10 s et 5 min) et chaque fichier sorti de la fenêtre est supprimé, avec son sidecar, à la fermeture du suivant.",
       "★ « Sauvegarder la boucle » (bouton, action de macro `loop_save`, option `minutes`) : coupe sans trou pour clore le fichier en cours, puis déplace les fichiers des dernières minutes dans un dossier daté `boucle_AAAAMMJJ_HHMMSS/` que la rétention ne touche plus — pour « remonter » un événement après coup. Mesuré : fenêtre de 30 s, 75 s enregistrées → les 4 premiers segments supprimés, les 4 suivants sauvés (35 s), continus par-dessus les jonctions (flashs à 1000 ms).",

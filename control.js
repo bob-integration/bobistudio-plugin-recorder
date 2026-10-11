@@ -59,7 +59,40 @@ window.MXLPlugins["recorder"] = {
     function setProfile(val) {
       _profile = val;
       el.querySelectorAll('.rc-profile-btn').forEach(b => b.classList.toggle('active', b.dataset.val === val));
+      syncGrowing();
     }
+
+    // ── Fichier lisible pendant l'enregistrement : formats permis PAR PROFIL ──
+    // La règle fait foi côté recorder (/status.growing_allowed) ; celle-ci n'est que le repli
+    // avant le premier état : x264 → MOV, FFV1 → MXF, ProRes/DNx → les deux.
+    let _growing = '';
+    let _growAllowed = null;
+    function growAllowed(p) {
+      if (_growAllowed && _growAllowed[p]) return _growAllowed[p];
+      if (p === 'proxy' || p === 'mezzanine') return ['mov'];
+      if (p === 'archive') return ['mxf'];
+      return ['mov', 'mxf'];
+    }
+    function syncGrowing() {
+      const ok = growAllowed(_profile);
+      // Le profil change et n'admet plus le format choisi : on garde l'INTENTION (un fichier
+      // lisible en cours) dans le format que ce profil permet, et on le dit.
+      let note = '';
+      if (_growing && !ok.includes(_growing)) {
+        note = T('plugin.recorder.growing_switched', '{a} impossible avec ce profil : {b}')
+          .replace('{a}', _growing.toUpperCase()).replace('{b}', ok[0].toUpperCase());
+        _growing = ok[0];
+      }
+      el.querySelectorAll('.rc-grow-btn').forEach(b => {
+        const v = b.dataset.val;
+        b.disabled = !!v && !ok.includes(v);
+        b.classList.toggle('active', v === _growing);
+      });
+      const n = el.querySelector('.rc-grow-note');
+      if (n) n.textContent = note;
+    }
+    function setGrowing(val) { _growing = val || ''; syncGrowing(); }
+    el.querySelectorAll('.rc-grow-btn').forEach(b => { b.onclick = () => setGrowing(b.dataset.val); });
     el.querySelectorAll('.rc-profile-btn').forEach(b => {
       b.onclick = () => setProfile(b.dataset.val);
     });
@@ -152,7 +185,9 @@ window.MXLPlugins["recorder"] = {
 
         // Sync sélecteurs au premier chargement uniquement (évite d'écraser les choix utilisateur)
         if (!rec && !_initialSyncDone) {
-          if (s.profile) setProfile(s.profile);
+          if (s.growing_allowed) _growAllowed = s.growing_allowed;
+          _growing = s.growing || '';
+          if (s.profile) setProfile(s.profile); else syncGrowing();
           const segVal = String(s.segment_duration || 0);
           if (['0','600','1800','3600'].includes(segVal)) setSeg(segVal);
           setLoop(s.loop_minutes || 0);
@@ -204,6 +239,7 @@ window.MXLPlugins["recorder"] = {
         profile:          _profile,
         segment_duration: _seg,
         loop_minutes:     _loop,
+        growing:          _growing,
         name_template:    $('.rc-tpl').value.trim() || 'rec_%date%_%heure%',
       };
     }

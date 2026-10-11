@@ -330,7 +330,7 @@
 }
 
 .rc-profile-btn,
-.rc-seg-btn, .rc-loop-btn {
+.rc-seg-btn, .rc-loop-btn, .rc-grow-btn {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -346,16 +346,16 @@
 }
 
 .rc-profile-btn:last-child,
-.rc-seg-btn:last-child, .rc-loop-btn:last-child { border-right: none; }
+.rc-seg-btn:last-child, .rc-loop-btn:last-child, .rc-grow-btn:last-child { border-right: none; }
 
 .rc-profile-btn:hover,
-.rc-seg-btn:hover, .rc-loop-btn:hover {
+.rc-seg-btn:hover, .rc-loop-btn:hover, .rc-grow-btn:hover:not(:disabled) {
   background: var(--bg-hover);
   color: var(--text);
 }
 
 .rc-profile-btn.active,
-.rc-seg-btn.active, .rc-loop-btn.active {
+.rc-seg-btn.active, .rc-loop-btn.active, .rc-grow-btn.active {
   background: var(--bg-selected);
   color: var(--text-strong);
 }
@@ -375,7 +375,9 @@
 .rc-profile-btn.active .rc-pb-desc,
 .rc-profile-btn:hover .rc-pb-desc { opacity: 1; }
 
-.rc-seg-btn, .rc-loop-btn { font-size: 0.82em; font-weight: 500; }
+.rc-seg-btn, .rc-loop-btn, .rc-grow-btn { font-size: 0.82em; font-weight: 500; }
+.rc-grow-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.rc-grow-note { margin-left: 10px; font-size: 0.78em; color: var(--text-muted); }
 
 /* Encodage multi-famille */
 .rc-section-body--col { flex-direction: column; align-items: flex-start; gap: 6px; }

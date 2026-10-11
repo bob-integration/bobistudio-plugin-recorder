@@ -9,8 +9,8 @@
     "class": "mode-media",
     "oklch": "0.78 0.04 230"
   },
-  "version": "0.19.0",
-  "description": "Enregistre un flux MXL vers un fichier. Profils codec (proxy/mezzanine/archive/ProRes/DNxHD), N flux audio indépendants, piste timecode (0, ST 2110-40, ou horloge PTP), segmentation automatique et nommage par template.",
+  "version": "0.20.0",
+  "description": "Enregistre un flux MXL vers un fichier. Profils codec (proxy/mezzanine/archive/ProRes/DNxHD), N flux audio indépendants, piste timecode (0, ST 2110-40, ou horloge PTP), fichier lisible pendant l'enregistrement (MOV fragmenté ou MXF growing), segmentation automatique, boucle et nommage par template.",
   "nav": {
     "section": "medias",
     "label": "Medias",
@@ -35,7 +35,8 @@
     "name_template": "rec_%date%_%heure%",
     "tc_source": "zero",
     "anc_shm": "",
-    "log_level": "info"
+    "log_level": "info",
+    "growing": ""
   },
   "config_schema": [
     {
@@ -131,6 +132,25 @@
           "key": "loop_minutes",
           "label": "Boucle (minutes, 0 = désactivée)",
           "type": "number"
+        },
+        {
+          "key": "growing",
+          "label": "Lisible pendant l'enregistrement",
+          "type": "text",
+          "options": [
+            {
+              "value": "off",
+              "label": "Non"
+            },
+            {
+              "value": "mov",
+              "label": "MOV fragmenté"
+            },
+            {
+              "value": "mxf",
+              "label": "MXF growing"
+            }
+          ]
         }
       ],
       "feedback": {
@@ -234,6 +254,13 @@
       "endpoint": "/status",
       "path": "loop_minutes",
       "type": "number"
+    },
+    {
+      "id": "growing",
+      "label": "Format lisible pendant l'enregistrement (vide = non)",
+      "endpoint": "/status",
+      "path": "growing",
+      "type": "text"
     }
   ],
   "param_tree": {

@@ -43,6 +43,19 @@ Découper l'enregistrement en fichiers de durée fixe : 10 min, 30 min, 1h, ou d
 
 > La rétention ne suit que la session en cours : après un redémarrage du recorder, les fichiers d'une boucle précédente restent sur le disque.
 
+## Lisible pendant l'enregistrement
+
+Un MP4 ou un MOV classique n'a son index qu'à la fin : on ne peut ni le monter ni le relire tant qu'il n'est pas clos. **Lisible pendant l'enregistrement** écrit un fichier qu'on peut ouvrir pendant qu'il grossit — pour monter en cours d'enregistrement (Edit While Ingest) ou le relire en différé dans un player :
+
+- **MOV** : MOV fragmenté, un fragment par seconde. C'est le format le plus léger pour la relecture dans le player.
+- **MXF** : MXF OP1a « growing » (partitions avec index au fil de l'eau), le format attendu par la plupart des logiciels de montage broadcast.
+
+Tous les profils n'acceptent pas les deux : **H.264** (Proxy, Mezzanine) → MOV seulement ; **FFV1** (Archive) → MXF seulement ; **ProRes** et **DNxHD/HR** → les deux. Un choix impossible est refusé avec un message, jamais remplacé en silence ; dans l'interface, un format indisponible est grisé.
+
+Pendant l'écriture, le sidecar `<fichier>.xml` porte `<status>recording</status>` et la durée atteinte, mise à jour chaque seconde ; il passe à `closed` quand le fichier est finalisé. C'est ce que lit le player pour suivre le fichier.
+
+> Monter un fichier en cours d'écriture dépend aussi du logiciel de montage (rafraîchissement des « growing files ») : à vérifier avec le vôtre.
+
 ## Nommage
 
 Template avec variables : `%date%` (YYYYMMDD), `%heure%` (HHMMSS), `%n%` (compteur). Exemple : `tournage_%date%_%heure%` → `tournage_20260531_141500.mp4`.

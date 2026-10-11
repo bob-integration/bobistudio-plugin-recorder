@@ -131,6 +131,34 @@ PROFILES = {{
                      "extra_args": ["-profile:v", "dnxhr_hqx"]}},
 }}
 
+# ─── FICHIER LISIBLE PENDANT L'ENREGISTREMENT (« growing file ») ─────────────────────────────
+# Pour monter ou relire un fichier pendant qu'il s'écrit (Edit While Ingest ; relecture en
+# différé par le player, élément bobigrowsrc). Un MP4/MOV classique n'a son index qu'à la fin :
+# illisible tant qu'il n'est pas clos. Deux formats, au choix :
+#   mov : MOV FRAGMENTÉ (moov vide en tête, un fragment par seconde) ;
+#   mxf : MXF OP1a d'ffmpeg (partitions de corps avec index au fil de l'eau, en-tête clos à la fin).
+# Codecs permis, mesurés le 2026-10-11 (lecture par GStreamer 1.26.2 pendant l'écriture, seek
+# compris) : x264 → MOV seulement (le MXF n'admet pas l'AAC, et un seek dans un MXF H.264 en GOP
+# long fait PLANTER mxfdemux, même sur un fichier clos) ; FFV1 → MXF seulement (avdec_ffv1 ne
+# décode rien d'un FFV1 en MOV) ; ProRes et DNxHD/HR → les deux.
+GROWING_EXT = {{"mov": ".mov", "mxf": ".mxf"}}
+_FRAG_US = 1_000_000                  # durée d'un fragment MOV : la latence de lecture en différé
+
+
+def _growing_allowed(profile_name):
+    codec = (PROFILES.get(profile_name) or {{}}).get("codec")
+    if codec == "libx264":
+        return ("mov",)
+    if codec == "ffv1":
+        return ("mxf",)
+    return ("mov", "mxf")
+
+
+def _norm_growing(v):
+    v = str(v or "").strip().lower()
+    return v if v in GROWING_EXT else ""
+
+
 DEFAULT_PROFILE     = str(CONFIG.get("profile") or "proxy")
 SEGMENT_DURATION    = int(CONFIG.get("segment_duration") or 0)
 NAME_TEMPLATE       = str(CONFIG.get("name_template") or "rec_%date%_%heure%")
@@ -155,6 +183,7 @@ state = {{
     "clip_counter":     0,
     "tc_source":        TC_SOURCE,
     "loop_minutes":     float(CONFIG.get("loop_minutes") or 0),   # 0 = pas de boucle
+    "growing":          _norm_growing(CONFIG.get("growing")),       # "" | mov | mxf
     "anc_shm":          (CONFIG.get("anc_shm") or "").strip(),
     "fmt":              None,   # format injecté via POST /input{{format:...}} par l'orchestrateur
 }}
@@ -348,7 +377,10 @@ def _read_anc_tc(name, fps):
             except Exception: pass
 
 
-def _make_filename(tpl, counter, profile_name):
+_MEDIA_EXTS = (".mp4", ".mkv", ".mov", ".mxf")
+
+
+def _make_filename(tpl, counter, profile_name, growing=""):
     now = datetime.datetime.now()
     name = (tpl
         .replace("%date%",  now.strftime("%Y%m%d"))
@@ -358,16 +390,27 @@ def _make_filename(tpl, counter, profile_name):
     # `.` et les séparateurs de tête sont retirés. Le modèle vient de l'API (/start), donc d'un
     # appelant — il ne doit pas pouvoir écrire ailleurs que sous MEDIA_ROOT.
     name = "/".join(x for x in name.replace("\\", "/").split("/") if x not in ("", ".", "..")) or "rec"
-    if not name.lower().endswith((".mp4", ".mkv", ".mov")):
+    if growing:
+        # Le conteneur est imposé par le format lisible en cours d'écriture : une extension du
+        # modèle qui le contredirait est remplacée.
+        if name.lower().endswith(_MEDIA_EXTS):
+            name = name[:name.rfind(".")]
+        return name + GROWING_EXT[growing]
+    if not name.lower().endswith(_MEDIA_EXTS):
         p = PROFILES.get(profile_name) or {{}}
         name += p.get("ext") or ".mp4"
     return name
 
 
-def _write_sidecar(out, prof, started, start_tc, tc_src, lyt, dur):
+def _write_sidecar(out, prof, started, start_tc, tc_src, lyt, dur, status="closed", growing=""):
     """Écrit un sidecar <fichier>.xml portant les métadonnées du média. `dur` = durée du FICHIER
     (trames écrites / cadence), pas le temps écoulé : un arrêt qui se finalise lentement ne
-    l'allonge pas."""
+    l'allonge pas.
+
+    `status` : « recording » tant qu'un fichier lisible en cours d'écriture grossit (sidecar
+    réécrit chaque seconde avec la durée atteinte), « closed » une fois finalisé. C'est ce que lit
+    le player pour savoir qu'un fichier se suit en différé, et quand il est fini. Écriture
+    ATOMIQUE (fichier temporaire + rename) : un lecteur ne voit jamais un sidecar à moitié écrit."""
     try:
         import xml.sax.saxutils as _sx
         esc = _sx.escape
@@ -379,19 +422,24 @@ def _write_sidecar(out, prof, started, start_tc, tc_src, lyt, dur):
             '  <file>%s</file>\n'
             '  <container>%s</container>\n'
             '  <created_at>%s</created_at>\n'
-            '  <duration>%.1f</duration>\n'
+            '  <duration>%.3f</duration>\n'
+            '  <status>%s</status>\n'
+            '  <growing>%s</growing>\n'
             '  <profile>%s</profile>\n'
             '  <format width="%d" height="%d" fps="%d" scan="%s" chroma="%s" bit_depth="%d" codec="%s"/>\n'
             '  <timecode source="%s" present="true" start="%s"/>\n'
             '</media>\n'
-            % (esc(os.path.basename(out)), esc(HOSTNAME), esc(created), dur, esc(str(prof)),
+            % (esc(os.path.basename(out)), esc(HOSTNAME), esc(created), dur, esc(status), esc(growing),
+               esc(str(prof)),
                lyt["width"], lyt["frame_height"], lyt["frame_fps"],
                ("interlaced_" + lyt["field_order"]) if lyt["interlaced"] else "progressive",
                esc(lyt["chroma"]), lyt["bit_depth"],
                esc(str(p.get("codec") or "")),
                esc(str(tc_src or "zero")), esc(str(start_tc or ""))))
-        with open(out + ".xml", "w", encoding="utf-8") as xf:
+        tmp = out + ".xml.tmp"
+        with open(tmp, "w", encoding="utf-8") as xf:
             xf.write(xml)
+        os.replace(tmp, out + ".xml")
     except Exception as e:
         log("sidecar error: %s" % e, "warning")
 
@@ -427,7 +475,7 @@ def _finish_ffmpeg(p):
     except Exception: pass
 
 
-def _build_ffmpeg_cmd(out, profile_name, lyt, fifos, start_tc=None):
+def _build_ffmpeg_cmd(out, profile_name, lyt, fifos, start_tc=None, growing=""):
     p = PROFILES.get(profile_name) or PROFILES["proxy"]
     il = lyt.get("interlaced")
     in_h = lyt["frame_height"] if il else lyt["height"]
@@ -462,6 +510,10 @@ def _build_ffmpeg_cmd(out, profile_name, lyt, fifos, start_tc=None):
                 "-field_order", "bb" if lyt["field_order"] == "bff" else "tt"]
     if p.get("extra_args"):
         cmd += p["extra_args"]
+    if growing == "mov" and p["codec"] == "libx264":
+        # GOP d'une seconde, un fragment par GOP : chaque fragment commence par une image clé,
+        # donc un seek en cours d'écriture tombe sur une image décodable.
+        cmd += ["-g", str(max(1, lyt["frame_fps"]))]
     cmd += ["-map", "0:v"]
     for i in range(AUDIO_COUNT):
         cmd += ["-map", "%d:a" % (i + 1)]
@@ -471,6 +523,21 @@ def _build_ffmpeg_cmd(out, profile_name, lyt, fifos, start_tc=None):
             cmd += ["-b:a", p["audio_bitrate"]]
     if start_tc:
         cmd += ["-timecode", start_tc]
+    if growing == "mov":
+        flags = "+empty_moov+default_base_moof"
+        if p["codec"] == "libx264":
+            # `delay_moov` et non `empty_moov` : l'en-tête attend le premier fragment, et porte
+            # alors les listes d'édition qui compensent le retard des images B et l'amorce AAC.
+            # Avec un en-tête vide, ces deux retards restaient dans le fichier : bip 18 ms AVANT
+            # le flash en proxy (mesuré au banc le 2026-10-11 ; 0,0 ms en MP4 classique).
+            cmd += ["-movflags", "+delay_moov+default_base_moof+frag_keyframe"]
+        else:
+            # Codec intra : chaque image est une image clé — fragmenter « à l'image clé » ferait
+            # un fragment par trame. On fragmente à la durée.
+            cmd += ["-movflags", flags, "-frag_duration", str(_FRAG_US)]
+        cmd += ["-f", "mov"]
+    elif growing == "mxf":
+        cmd += ["-f", "mxf"]
     cmd.append(out)
     return cmd
 
@@ -565,7 +632,7 @@ class _Segment:
     def __init__(self, sess, k_start, counter):
         self.sess = sess; self.k_start = k_start; self.frames = 0
         lyt = sess.lyt
-        self.name = _unique_name(_make_filename(sess.tpl, counter, sess.profile))
+        self.name = _unique_name(_make_filename(sess.tpl, counter, sess.profile, sess.growing))
         self.path = os.path.join(MEDIA_ROOT, self.name)
         try:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
@@ -580,7 +647,8 @@ class _Segment:
                 os.mkfifo(fifo)
             except Exception as e:
                 log("fifo %s : %s" % (fifo, e), "warning")
-        self.proc = subprocess.Popen(_build_ffmpeg_cmd(self.path, sess.profile, lyt, self.fifos, start_tc=self.tc),
+        self.proc = subprocess.Popen(_build_ffmpeg_cmd(self.path, sess.profile, lyt, self.fifos, start_tc=self.tc,
+                                                       growing=sess.growing),
                                      stdin=subprocess.PIPE, stderr=subprocess.PIPE)
         threading.Thread(target=_drain_ffmpeg_stderr, args=(self.proc,), daemon=True).start()
         self.pipes = [_PipeWriter(lambda: self.proc.stdin, "vidéo")]
@@ -588,9 +656,17 @@ class _Segment:
             self.pipes.append(_PipeWriter(lambda f=fifo: self._open_fifo(f), "audio %d" % (i + 1),
                                           depth=_AUDIO_PIPE_QUEUE))
         self.started = time.time()
-        log("enregistrement [%s] %dx%d@%s%s %s TC %s → %s" % (
-            sess.profile, lyt["width"], lyt["frame_height"], "%d/%d" % lyt["frame_rate"],
+        self.sidecar_at = 0
+        if sess.growing:
+            self._sidecar("recording")
+        log("enregistrement [%s%s] %dx%d@%s%s %s TC %s → %s" % (
+            sess.profile, (" lisible en cours, " + sess.growing) if sess.growing else "", lyt["width"], lyt["frame_height"], "%d/%d" % lyt["frame_rate"],
             "i" if lyt["interlaced"] else "p", lyt["chroma"], self.tc, self.path), "info")
+
+    def _sidecar(self, status):
+        _write_sidecar(self.path, self.sess.profile, self.started, self.tc, self.sess.tc_source,
+                       self.sess.lyt, self.frames / self.sess.lyt["frame_fps_f"], status=status,
+                       growing=self.sess.growing)
 
     def _open_fifo(self, path):
         """Ouvre un fifo en écriture dès qu'ffmpeg l'a ouvert en lecture — et ABANDONNE s'il meurt
@@ -632,6 +708,10 @@ class _Segment:
                         except Exception: pass
                         return False
         self.frames += 1
+        # Fichier lisible en cours : durée atteinte republiée chaque seconde (sidecar).
+        if self.sess.growing and self.frames - self.sidecar_at >= self.sess.lyt["frame_fps"]:
+            self.sidecar_at = self.frames
+            self._sidecar("recording")
         return True
 
     def dead(self):
@@ -649,8 +729,9 @@ class _Segment:
             try: os.remove(fifo)
             except OSError: pass
         if os.path.isfile(self.path):
-            _write_sidecar(self.path, self.sess.profile, self.started, self.tc, self.sess.tc_source,
-                           self.sess.lyt, self.frames / self.sess.lyt["frame_fps_f"])
+            # « closed » même si ffmpeg a échoué : rien ne s'écrira plus dans ce fichier, et un
+            # lecteur en différé doit cesser de l'attendre.
+            self._sidecar("closed")
         log("fichier clos : %s — %d trames, ffmpeg code %s" % (self.name, self.frames, rc),
             "info" if rc == 0 else "error")
         with self.sess.loop_lock:
@@ -663,8 +744,9 @@ class _Segment:
 class _Session:
     """Un enregistrement : capture (fil 1) → file bornée → écriture/segmentation (fil 2)."""
 
-    def __init__(self, profile, tpl, seg_s, tc_source, loop_s=0):
+    def __init__(self, profile, tpl, seg_s, tc_source, loop_s=0, growing=""):
         self.profile = profile; self.tpl = tpl; self.tc_source = tc_source
+        self.growing = growing
         # BOUCLE : fenêtre glissante des `loop_s` dernières secondes, faite de segments (un
         # dixième de la fenêtre, entre 10 s et 5 min) dont les plus anciens sont supprimés.
         self.loop_s = max(0, int(loop_s or 0))
@@ -988,8 +1070,13 @@ def _start_record(profile_name=None, name_tpl=None, seg_s=None, tc_source=None):
         sess = _Session(profile_name or state["profile"], name_tpl or state["name_template"],
                         state["segment_duration"] if seg_s is None else seg_s,
                         tc_source or state.get("tc_source") or "zero",
-                        loop_s=int(float(state.get("loop_minutes") or 0) * 60))
+                        loop_s=int(float(state.get("loop_minutes") or 0) * 60),
+                        growing=state.get("growing") or "")
         vname = state["video_shm"]
+    if sess.growing and sess.growing not in _growing_allowed(sess.profile):
+        # Refus EXPLICITE plutôt qu'un fichier dans un autre format que celui demandé.
+        return None, "le profil %s ne s'écrit pas en %s lisible en cours d'écriture (possible : %s)" % (
+            sess.profile, sess.growing.upper(), ", ".join(x.upper() for x in _growing_allowed(sess.profile)))
     if not vname:
         return None, "aucune entrée vidéo câblée"
     try:
@@ -1121,6 +1208,8 @@ class ControlHandler(BaseHTTPRequestHandler):
                 "profile":          s["profile"],
                 "segment_duration": s["segment_duration"],
                 "loop_minutes":     s.get("loop_minutes", 0),
+                "growing":          s.get("growing", ""),
+                "growing_allowed":  {{k: list(_growing_allowed(k)) for k in PROFILES}},
                 "loop_files":       len(rec["sess"].closed) if rec["sess"] is not None else 0,
                 "loop_saved":       list(rec["sess"].saved) if rec["sess"] is not None else [],
                 "name_template":    s["name_template"],
@@ -1138,7 +1227,7 @@ class ControlHandler(BaseHTTPRequestHandler):
                 is_recording = state["recording"]
             try:
                 for fn in sorted(os.listdir(MEDIA_ROOT), reverse=True):
-                    if not fn.lower().endswith((".mp4", ".mkv", ".mov")):
+                    if not fn.lower().endswith(_MEDIA_EXTS):
                         continue
                     fp = os.path.join(MEDIA_ROOT, fn)
                     try:
@@ -1188,6 +1277,8 @@ class ControlHandler(BaseHTTPRequestHandler):
                     state["segment_duration"] = int(body["segment_duration"])
                 if body.get("loop_minutes") is not None:
                     state["loop_minutes"] = max(0.0, float(body["loop_minutes"]))
+                if body.get("growing") is not None:
+                    state["growing"] = _norm_growing(body["growing"])
                 if body.get("name_template"):
                     state["name_template"] = str(body["name_template"])
                 if body.get("tc_source") in ("zero", "anc", "ptp"):

@@ -1,7 +1,13 @@
 {
-  "version": "0.18.0",
+  "version": "0.19.0",
   "date": "2026-10-11",
   "changes": {
+    "★ Enregistrement en boucle (0.19.0)": [
+      "★ Boucle : ne garder que les N dernières minutes (5 / 15 / 30 / 60 dans l'interface, `loop_minutes` à /start ou en config, minutes fractionnaires acceptées). L'enregistrement est segmenté automatiquement (un dixième de la fenêtre, entre 10 s et 5 min) et chaque fichier sorti de la fenêtre est supprimé, avec son sidecar, à la fermeture du suivant.",
+      "★ « Sauvegarder la boucle » (bouton, action de macro `loop_save`, option `minutes`) : coupe sans trou pour clore le fichier en cours, puis déplace les fichiers des dernières minutes dans un dossier daté `boucle_AAAAMMJJ_HHMMSS/` que la rétention ne touche plus — pour « remonter » un événement après coup. Mesuré : fenêtre de 30 s, 75 s enregistrées → les 4 premiers segments supprimés, les 4 suivants sauvés (35 s), continus par-dessus les jonctions (flashs à 1000 ms).",
+      "Noms de fichiers UNIQUES : un modèle sans `%n%` ni `%heure%` donnait le même nom à chaque segment et `ffmpeg -y` écrasait le précédent sans un mot. Suffixe _2, _3… si le nom existe.",
+      "⚠ La rétention ne connaît que les fichiers de la session en cours : après un redémarrage du recorder, les segments d'une boucle précédente restent sur le disque."
+    ],
     "★★★ Capture par index : son et image calés par construction, fichiers sans trou (0.18.0)": [
       "★★★ FICHIERS ILLISIBLES : /stop envoyait SIGINT sans fermer l'entrée vidéo ; le fil de lecture d'ffmpeg restait bloqué sur le tube, ffmpeg l'attendait et était tué 5 s plus tard AVANT d'écrire l'index — tout MP4/MOV arrêté par l'interface était perdu (« moov atom not found »). Fin de flux propre sur chaque tube, puis attente de la finalisation.",
       "★★★ CAPTURE RÉÉCRITE. La vidéo était cadencée à l'horloge murale (trame neuve OU délai écoulé : doublons), l'audio partait de la tête de son propre flux, et ffmpeg sondait ~3 s de chaque tube audio avant d'ouvrir le suivant. Mesuré sur 20 s avec deux pistes : 673 trames au lieu de 1000, audio de 13,2 s, bip 236 à 277 ms AVANT le flash, 68 ms d'écart entre deux pistes de même source. Désormais une boucle unique lit la trame k et les échantillons audio de la MÊME tranche de temps TAI sur chaque piste ; ce qui manque est remplacé (dernière image, silence), jamais sauté. Mesuré : 1002 trames pour 20,04 s, audio 20,04 s sur chaque piste, A/V 0,0 ms sur tous les flashs, pistes identiques — sur les 11 profils, avec 1, 4 et 8 pistes.",

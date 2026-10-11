@@ -154,6 +154,7 @@ state = {{
     "name_template":    NAME_TEMPLATE,
     "clip_counter":     0,
     "tc_source":        TC_SOURCE,
+    "loop_minutes":     float(CONFIG.get("loop_minutes") or 0),   # 0 = pas de boucle
     "anc_shm":          (CONFIG.get("anc_shm") or "").strip(),
     "fmt":              None,   # format injecté via POST /input{{format:...}} par l'orchestrateur
 }}
@@ -547,13 +548,24 @@ class _PipeWriter:
                 pass
 
 
+def _unique_name(name):
+    """Nom libre sous MEDIA_ROOT : un modèle sans `%n%` ni `%heure%` donnait le MÊME nom à chaque
+    segment, et `ffmpeg -y` écrasait le précédent sans un mot. Suffixe _2, _3… si besoin."""
+    base, ext = os.path.splitext(name)
+    cand, i = name, 1
+    while os.path.exists(os.path.join(MEDIA_ROOT, cand)):
+        i += 1
+        cand = "%s_%d%s" % (base, i, ext)
+    return cand
+
+
 class _Segment:
     """Un fichier : un ffmpeg + ses tubes. Commence à la trame `k_start`."""
 
     def __init__(self, sess, k_start, counter):
         self.sess = sess; self.k_start = k_start; self.frames = 0
         lyt = sess.lyt
-        self.name = _make_filename(sess.tpl, counter, sess.profile)
+        self.name = _unique_name(_make_filename(sess.tpl, counter, sess.profile))
         self.path = os.path.join(MEDIA_ROOT, self.name)
         try:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
@@ -641,14 +653,26 @@ class _Segment:
                            self.sess.lyt, self.frames / self.sess.lyt["frame_fps_f"])
         log("fichier clos : %s — %d trames, ffmpeg code %s" % (self.name, self.frames, rc),
             "info" if rc == 0 else "error")
+        with self.sess.loop_lock:
+            self.sess.closed.append({{"path": self.path, "end": time.time(), "frames": self.frames}})
+        if self.sess.loop_s:
+            _loop_retention(self.sess)
         return rc
 
 
 class _Session:
     """Un enregistrement : capture (fil 1) → file bornée → écriture/segmentation (fil 2)."""
 
-    def __init__(self, profile, tpl, seg_s, tc_source):
-        self.profile = profile; self.tpl = tpl; self.seg_s = seg_s; self.tc_source = tc_source
+    def __init__(self, profile, tpl, seg_s, tc_source, loop_s=0):
+        self.profile = profile; self.tpl = tpl; self.tc_source = tc_source
+        # BOUCLE : fenêtre glissante des `loop_s` dernières secondes, faite de segments (un
+        # dixième de la fenêtre, entre 10 s et 5 min) dont les plus anciens sont supprimés.
+        self.loop_s = max(0, int(loop_s or 0))
+        if self.loop_s and seg_s <= 0:
+            seg_s = max(10, min(300, self.loop_s // 10))
+        self.seg_s = seg_s
+        self.closed = []; self.loop_lock = threading.Lock(); self.last_close = None
+        self.saved = []
         self.stop_evt = threading.Event(); self.done = threading.Event()
         self.q = collections.deque(); self.q_bytes = 0; self.cv = threading.Condition()
         self.seg = None; self.counter = 0
@@ -886,6 +910,7 @@ def _writer(sess):
                 if sess.seg is not None:
                     old = sess.seg
                     t = threading.Thread(target=old.finish, daemon=True); t.start(); closing.append(t)
+                    sess.last_close = t
                 sess.counter += 1
                 sess.seg = _Segment(sess, k, sess.counter)
                 with state_lock:
@@ -906,11 +931,64 @@ def _writer(sess):
 rec = {{"sess": None}}
 
 
+def _loop_retention(sess):
+    """Supprime les segments CLOS sortis de la fenêtre de boucle (fin plus ancienne que la
+    fenêtre). Seuls les fichiers de CETTE session sont concernés ; ceux qu'une sauvegarde a
+    déplacés n'y sont plus."""
+    limit = time.time() - sess.loop_s
+    with sess.loop_lock:
+        keep = []
+        for c in sess.closed:
+            if c["end"] < limit:
+                for f in (c["path"], c["path"] + ".xml"):
+                    try: os.remove(f)
+                    except OSError: pass
+                log("boucle : %s supprimé (hors fenêtre de %d s)" % (
+                    os.path.basename(c["path"]), sess.loop_s), "debug")
+            else:
+                keep.append(c)
+        sess.closed = keep
+
+
+def _loop_save(sess, minutes):
+    """Met à l'abri les segments des `minutes` dernières minutes (fenêtre entière si 0) : coupe sans
+    trou pour clore le fichier en cours, puis déplacement dans un dossier daté que la rétention ne
+    touche plus. Rend (dossier relatif, [fichiers])."""
+    sess.cut_req = True
+    t_end = time.time() + 3.0
+    while sess.cut_req and not sess.done.is_set() and time.time() < t_end:
+        time.sleep(0.01)
+    t = sess.last_close
+    if t is not None:
+        t.join(timeout=_FFMPEG_FINISH_S + 5)
+    span = (minutes * 60) if minutes else (sess.loop_s or 10 ** 9)
+    since = time.time() - span
+    sub = os.path.dirname(_make_filename(sess.tpl, 0, sess.profile))
+    folder = os.path.join(sub, "boucle_%s" % datetime.datetime.now().strftime("%Y%m%d_%H%M%S"))
+    os.makedirs(os.path.join(MEDIA_ROOT, folder), exist_ok=True)
+    moved = []
+    with sess.loop_lock:
+        keep = []
+        for c in sess.closed:
+            if c["end"] >= since:
+                for f in (c["path"], c["path"] + ".xml"):
+                    if os.path.exists(f):
+                        os.replace(f, os.path.join(MEDIA_ROOT, folder, os.path.basename(f)))
+                moved.append(os.path.basename(c["path"]))
+            else:
+                keep.append(c)
+        sess.closed = keep
+    sess.saved.append(folder)
+    log("boucle sauvegardée : %d fichier(s) → %s" % (len(moved), folder), "info")
+    return folder, moved
+
+
 def _start_record(profile_name=None, name_tpl=None, seg_s=None, tc_source=None):
     with state_lock:
         sess = _Session(profile_name or state["profile"], name_tpl or state["name_template"],
                         state["segment_duration"] if seg_s is None else seg_s,
-                        tc_source or state.get("tc_source") or "zero")
+                        tc_source or state.get("tc_source") or "zero",
+                        loop_s=int(float(state.get("loop_minutes") or 0) * 60))
         vname = state["video_shm"]
     if not vname:
         return None, "aucune entrée vidéo câblée"
@@ -1042,6 +1120,9 @@ class ControlHandler(BaseHTTPRequestHandler):
                 }} if s.get("audio_shm_1") or s.get("audio_shm") else None,
                 "profile":          s["profile"],
                 "segment_duration": s["segment_duration"],
+                "loop_minutes":     s.get("loop_minutes", 0),
+                "loop_files":       len(rec["sess"].closed) if rec["sess"] is not None else 0,
+                "loop_saved":       list(rec["sess"].saved) if rec["sess"] is not None else [],
                 "name_template":    s["name_template"],
                 "clip_counter":     s["clip_counter"],
                 "tc_source":        s.get("tc_source", "zero"),
@@ -1105,6 +1186,8 @@ class ControlHandler(BaseHTTPRequestHandler):
                     state["profile"] = body["profile"]
                 if body.get("segment_duration") is not None:
                     state["segment_duration"] = int(body["segment_duration"])
+                if body.get("loop_minutes") is not None:
+                    state["loop_minutes"] = max(0.0, float(body["loop_minutes"]))
                 if body.get("name_template"):
                     state["name_template"] = str(body["name_template"])
                 if body.get("tc_source") in ("zero", "anc", "ptp"):
@@ -1123,6 +1206,15 @@ class ControlHandler(BaseHTTPRequestHandler):
         elif self.path == "/stop":
             _stop_record()
             self._reply(200, {{"ok": True}})
+        elif self.path == "/loop_save":
+            sess = rec["sess"]
+            if sess is None or not sess.loop_s:
+                self._reply(409, {{"ok": False, "error": "pas d'enregistrement en boucle en cours"}}); return
+            try:
+                folder, moved = _loop_save(sess, max(0.0, float(body.get("minutes") or 0)))
+            except Exception as e:
+                self._reply(500, {{"ok": False, "error": str(e)}}); return
+            self._reply(200, {{"ok": True, "folder": folder, "files": moved}})
         elif self.path == "/cut":
             # Nouveau fichier SANS TROU : le fichier en cours se clôt sur une frontière de trame et
             # le suivant reprend à la trame d'après (même mécanisme que la segmentation). L'ancien

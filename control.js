@@ -76,6 +76,15 @@ window.MXLPlugins["recorder"] = {
     });
     setSeg(0);
 
+    // ── Boucle : ne garder que les N dernières minutes ───────────────────
+    let _loop = 0;
+    function setLoop(val) {
+      _loop = parseFloat(val) || 0;
+      el.querySelectorAll('.rc-loop-btn').forEach(b => b.classList.toggle('active', parseFloat(b.dataset.val) === _loop));
+    }
+    el.querySelectorAll('.rc-loop-btn').forEach(b => { b.onclick = () => setLoop(b.dataset.val); });
+    setLoop(0);
+
     // ── Template de nommage ──────────────────────────────────────────────
     function insertAtCursor(input, text) {
       const s = input.selectionStart, e = input.selectionEnd;
@@ -122,7 +131,7 @@ window.MXLPlugins["recorder"] = {
 
         // Meta
         const clipInfo = rec && s.clip_counter > 0
-          ? `clip ${s.clip_counter}${_seg > 0 ? ' · seg ' + fmtDur(_seg) : ''}`
+          ? `clip ${s.clip_counter}${_seg > 0 ? ' · seg ' + fmtDur(_seg) : ''}${s.loop_minutes ? ' · ' + T('plugin.recorder.loop','Boucle') + ' ' + s.loop_minutes + ' min' : ''}`
           : '';
         $('.rc-clip-info').textContent = clipInfo;
         $('.rc-filename').textContent  = rec && s.file ? s.file.split('/').pop() : '';
@@ -146,6 +155,7 @@ window.MXLPlugins["recorder"] = {
           if (s.profile) setProfile(s.profile);
           const segVal = String(s.segment_duration || 0);
           if (['0','600','1800','3600'].includes(segVal)) setSeg(segVal);
+          setLoop(s.loop_minutes || 0);
           const tplInput = $('.rc-tpl');
           if (!tplInput.matches(':focus')) tplInput.value = s.name_template || '';
           _initialSyncDone = true;
@@ -193,6 +203,7 @@ window.MXLPlugins["recorder"] = {
       return {
         profile:          _profile,
         segment_duration: _seg,
+        loop_minutes:     _loop,
         name_template:    $('.rc-tpl').value.trim() || 'rec_%date%_%heure%',
       };
     }
@@ -223,6 +234,15 @@ window.MXLPlugins["recorder"] = {
       const j = await (await api('/cut', {})).json().catch(() => ({}));
       toast(T('plugin.recorder.cut_done','Nouveau fichier : {name}').replace('{name}', (j.file || '').split('/').pop()), 'info');
       setTimeout(refresh, 500);
+    };
+
+    $('.rc-loop-save').onclick = async () => {
+      const r = await api('/loop_save', {});
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) { toast(j.error || T('plugin.recorder.loop_none','Pas de boucle en cours'), 'warning'); return; }
+      toast(T('plugin.recorder.loop_saved','{n} fichier(s) sauvegardé(s) dans {folder}')
+        .replace('{n}', (j.files || []).length).replace('{folder}', j.folder), 'info');
+      loadClips();
     };
 
     $('.rc-monitor').onclick = () => {

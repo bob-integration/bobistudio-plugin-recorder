@@ -37,6 +37,12 @@ Découper l'enregistrement en fichiers de durée fixe : 10 min, 30 min, 1h, ou d
 
 **Nouveau clip** (et l'action de macro « coupe ») clôt le fichier en cours et enchaîne sur un nouveau de la même façon, sans perdre une trame.
 
+## Boucle
+
+**Boucle** ne garde que les N dernières minutes : l'enregistrement est découpé automatiquement et les fichiers qui sortent de la fenêtre sont effacés. **Sauvegarder la boucle** clôt le fichier en cours (sans trou) et déplace les fichiers de la fenêtre dans un dossier daté `boucle_…` : ils ne seront plus effacés. Utile pour revenir sur un événement après coup.
+
+> La rétention ne suit que la session en cours : après un redémarrage du recorder, les fichiers d'une boucle précédente restent sur le disque.
+
 ## Nommage
 
 Template avec variables : `%date%` (YYYYMMDD), `%heure%` (HHMMSS), `%n%` (compteur). Exemple : `tournage_%date%_%heure%` → `tournage_20260531_141500.mp4`.

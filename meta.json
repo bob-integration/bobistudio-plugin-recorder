@@ -1,7 +1,12 @@
 {
-  "version": "0.23.0",
+  "version": "0.24.0",
   "date": "2026-10-11",
   "changes": {
+    "★ Reprise rapide après le redémarrage d'une source (0.24.0)": [
+      "★ Une source qui redémarre recrée son flux ; le lecteur resté sur l'ancien ne voit plus rien. La garde générique de bobimxl rouvre après 5 s sans écriture et ne passe sur une Instance dédiée qu'au 2e essai : reprise ~6 s en vidéo, ~12 s en audio. Le recorder, qui sait quand une donnée MANQUE à l'échéance de sa trame, rouvre désormais lui-même au bout d'1 s, directement sur une Instance dédiée, et réessaie chaque seconde tant que le flux n'existe pas ; « lecteur rouvert » et « source revenue » au journal. Mesuré le 2026-10-11 (script avsync arrêté puis relancé, ~1,5 s de coupure) : 102 trames répétées (2,0 s) au lieu de 289, 1,66 s de silence au lieu de ~12 s, aucune trame jetée, A/V 0,0 ms après la reprise sur les deux pistes, fichier continu.",
+      "★★ CORRIGÉ en passant : une lecture en échec (lecteur sans flux, source en cours de redémarrage) rendait la main AUSSITÔT au lieu d'attendre l'échéance de sa trame — la capture tournait à vide, loin devant le temps réel, et ne retrouvait plus la source revenue (premier essai : 35 130 trames répétées et 34 672 jetées en 35 s). Une lecture en échec attend désormais l'échéance : la capture ne devance jamais l'horloge.",
+      "Vérifié : enregistrements normaux (proxy, ProRes HQ, 20 s) sans aucune réouverture, 1002 trames, A/V 0,0 ms."
+    ],
     "★ Disposition des pistes audio ; la boucle survit aux redémarrages (0.23.0)": [
       "★ Pistes audio réglables, pour TOUS les conteneurs : `audio_layout` = multi (une piste par entrée, défaut) | stereo (paires 1-2, 3-4… ; canal impair en mono) | mono (une piste par canal), sur les `audio_channels` premiers canaux de chaque entrée (1 à 8). Interface (section « Pistes audio », aperçu du nombre de pistes), /start, config et action de macro ; état publié. ffmpeg : une branche `pan` par piste (asplit quand une entrée sert plusieurs pistes) ; bmx : `--track-map` (option GÉNÉRALE, avant les entrées — placée après, raw2bmx refusait de démarrer). Avid : toujours mono.",
       "⚠ Changement : le MXF écrit par bmx (0.21) rangeait l'audio en pistes MONO ; il suit désormais le réglage, défaut multicanal comme les autres conteneurs. Choisir « Mono » pour retrouver l'ancien rangement.",

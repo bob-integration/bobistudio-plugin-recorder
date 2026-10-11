@@ -1085,6 +1085,16 @@ def _layout_from(vr):
     return lyt
 
 
+def _wait_until(deadline_ns):
+    """Une lecture en échec attend quand même l'échéance de sa trame. Sans cela, un lecteur sans
+    flux (source en cours de redémarrage) rendait la main AUSSITÔT : la capture tournait à vide,
+    loin devant le temps réel, et ne retrouvait jamais la source revenue — 35 130 trames répétées
+    et 34 672 jetées en 35 s (mesuré le 2026-10-11). La capture ne devance jamais l'horloge."""
+    left = deadline_ns - bobimxl.now_tai()
+    if left > 0:
+        time.sleep(left / 1e9)
+
+
 def _get_grain(vr, idx, deadline_ns, size):
     """Grain `idx` complet, en attendant jusqu'à l'échéance TAI. None si absent/trop tard."""
     while True:
@@ -1094,6 +1104,7 @@ def _get_grain(vr, idx, deadline_ns, size):
         try:
             g = vr.get(idx, timeout_ns=min(left, 50_000_000))
         except Exception:
+            _wait_until(deadline_ns)
             return None
         if g is not None:
             return bytes(g[2][:size]) if g[2].size >= size else None
@@ -1101,6 +1112,7 @@ def _get_grain(vr, idx, deadline_ns, size):
             if vr.head_index() > idx + 1:     # dépassé sans être lisible : écrasé ou bouche-trou
                 return None
         except Exception:
+            _wait_until(deadline_ns)
             return None
 
 
@@ -1110,6 +1122,7 @@ def _get_audio(ar, s0, n, deadline_ns):
         try:
             r = ar.read_from(s0, n)
         except Exception:
+            _wait_until(deadline_ns)
             return None
         if r is not None:
             if r.shape[1] != A_CHANNELS:      # flux à moins (ou plus) de 8 canaux → 8 exactement
@@ -1120,16 +1133,56 @@ def _get_audio(ar, s0, n, deadline_ns):
             if ar.head_index() >= s0 + n + A_SAMPLE_RATE:   # passé depuis longtemps : perdu
                 return None
         except Exception:
+            _wait_until(deadline_ns)
             return None
         if bobimxl.now_tai() >= deadline_ns:
             return None
         time.sleep(0.001)
 
 
+# Reprise après redémarrage d'une source : le producteur recrée son flux, et un lecteur resté sur
+# l'ancien ne voit plus rien. La garde générique de bobimxl rouvre après 5 s sans écriture et ne
+# passe sur une Instance dédiée qu'au 2e essai — reprise mesurée ~6 s en vidéo, ~12 s en audio
+# (2026-10-11). Le recorder, qui sait quand une donnée MANQUE (trame ou échantillons absents à
+# l'échéance), rouvre lui-même au bout de `_REOPEN_S`, directement sur une Instance dédiée, et
+# réessaie à ce rythme tant que la source n'est pas revenue. Rouvrir un lecteur sain coûte une
+# reconnexion, rien de plus.
+_REOPEN_S = 1.0
+
+
+class _Reopener:
+    def __init__(self):
+        self.since = {{}}; self.tried = {{}}
+
+    def check(self, key, reader, missing, label):
+        """`missing` : la donnée attendue de ce lecteur manque à cette trame. True si rouvert."""
+        if reader is None or not missing:
+            if self.since.pop(key, None) is not None and key in self.tried:
+                log("%s : source revenue" % label, "info")
+                self.tried.pop(key, None)
+            return False
+        t = time.monotonic()
+        t0 = self.since.setdefault(key, t)
+        if t - t0 < _REOPEN_S or t - self.tried.get(key, 0.0) < _REOPEN_S:
+            return False
+        first = key not in self.tried
+        self.tried[key] = t
+        try:
+            reader.reopen(dedicated=True)
+        except Exception as e:
+            if first:
+                log("%s : rien depuis %.1f s, réouverture impossible pour l'instant (%s) — nouvel essai "
+                    "chaque seconde" % (label, t - t0, e), "warning")
+            return False
+        log("%s : rien depuis %.1f s — lecteur rouvert" % (label, t - t0), "warning" if first else "info")
+        return True
+
+
 def _capture(sess):
     """Fil 1 : lit la trame k et son audio dans le bus MXL, dans l'ordre des index, sans jamais
     en sauter un ; remplace ce qui manque. S'arrête sur `stop_evt` entre deux trames."""
     vname, vr, anames, ars = _open_inputs()
+    reo = _Reopener()
     lyt = sess.lyt
     il = lyt["interlaced"]
     k = sess.k0
@@ -1158,6 +1211,7 @@ def _capture(sess):
                 vb = _weave_fields(a, b, lyt) if (a is not None and b is not None) else None
             else:
                 vb = _get_grain(vr, k, deadline, lyt["fr_sz"])
+        reo.check("v", vr, vb is None, "entrée vidéo %r" % vname)
         if vb is None:
             vb = last
             if vr is not None:
@@ -1168,6 +1222,8 @@ def _capture(sess):
         abs_ = []
         for i, ar in enumerate(ars):
             r = _get_audio(ar, s0 + ar.offset, n, deadline) if ar is not None else None
+            if reo.check("a%d" % i, ar, r is None, "entrée audio %d %r" % (i + 1, anames[i])):
+                ar.offset = _audio_index_offset(ar)
             if r is None:
                 r = np.zeros((n, A_CHANNELS), dtype=np.float32)
                 if ar is not None:

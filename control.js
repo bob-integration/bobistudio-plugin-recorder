@@ -71,6 +71,7 @@ window.MXLPlugins["recorder"] = {
       if (_growAllowed && _growAllowed[p]) return _growAllowed[p];
       if (p === 'proxy' || p === 'mezzanine') return ['mov'];
       if (p === 'archive') return ['mxf'];
+      if (p === 'dnxhd_sq' || p === 'dnxhd_hq') return ['mov', 'mxf', 'avid'];
       return ['mov', 'mxf'];
     }
     function syncGrowing() {

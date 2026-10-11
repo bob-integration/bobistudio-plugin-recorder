@@ -16,6 +16,7 @@
   "plugin.recorder.err_start": "Enregistrement refusé : {err}",
   "plugin.recorder.growing": "Lisible pendant l'enregistrement",
   "plugin.recorder.growing_aria": "Format lisible pendant l'enregistrement",
+  "plugin.recorder.growing_avid_tip": "Avid OP-Atom « growing » (DNxHD) : un fichier par piste dans Avid MediaFiles/MXF, « Capture in Progress » dans Media Composer",
   "plugin.recorder.growing_mov_tip": "MOV fragmenté : relecture en différé par le player, montage pendant l'enregistrement",
   "plugin.recorder.growing_mxf_tip": "MXF OP1a « growing » : montage pendant l'enregistrement (Edit While Ingest), relecture en différé par le player",
   "plugin.recorder.growing_off": "Non",

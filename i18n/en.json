@@ -16,6 +16,7 @@
   "plugin.recorder.err_start": "Recording refused: {err}",
   "plugin.recorder.growing": "Readable while recording",
   "plugin.recorder.growing_aria": "Format readable while recording",
+  "plugin.recorder.growing_avid_tip": "Avid OP-Atom growing (DNxHD): one file per track in Avid MediaFiles/MXF, “Capture in Progress” in Media Composer",
   "plugin.recorder.growing_mov_tip": "Fragmented MOV: delayed playback in the player, editing while recording",
   "plugin.recorder.growing_mxf_tip": "Growing MXF OP1a: editing while recording (Edit While Ingest), delayed playback in the player",
   "plugin.recorder.growing_off": "No",

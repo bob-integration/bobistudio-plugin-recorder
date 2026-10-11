@@ -1,7 +1,14 @@
 {
-  "version": "0.21.0",
+  "version": "0.22.0",
   "date": "2026-10-11",
   "changes": {
+    "★ Avid growing : OP-Atom Edit While Ingest pour Media Composer (0.22.0)": [
+      "★ Troisième format « lisible pendant l'enregistrement » : AVID (interface, `growing=avid` à /start et en macro). raw2bmx `-t avid --avid-gf` écrit l'OP-Atom « growing file » d'Avid : un fichier par piste (<clip>_v1.mxf, <clip>_aN.mxf — un par canal audio), dans `Avid MediaFiles/MXF/<recorder>.1/` sous la racine média, que Media Composer indexe seul et affiche « Capture in Progress » pendant l'écriture. Nom de bande = hostname du recorder.",
+      "DNxHD SQ/HQ SEULEMENT (mesuré avec bmx 1.6) : ProRes refusé par bmx en OP-Atom Avid, DNxHR refusé par son analyseur VC-3, H.264 « work-in-progress » chez bmx et hors des codecs d'Edit While Ingest d'Avid. Pas de repli ffmpeg : sans raw2bmx dans l'image, refusé. Une combinaison impossible est refusée avec un message.",
+      "Mesuré le 2026-10-11 sur dl360-1, 1080p50, 16 s, 2 entrées : 802 trames, 16 fichiers audio de 16,04 s, A/V 0,0 ms (1er canal de chaque entrée). 1080i25 vérifié à part (ordre de champs tt). ⚠ Non vérifié dans Media Composer (aucun au banc) ; pendant l'écriture, ffprobe et GStreamer ne lisent rien de l'en-tête « growing » d'Avid — attendu, c'est le format propre à Avid.",
+      "Boucle : un segment = tous ses fichiers (vidéo, chaque piste, sidecar). La rétention les supprime ensemble ; « Sauvegarder la boucle » les range dans un dossier frère `Avid MediaFiles/MXF/<recorder>.boucle_<date>/`, toujours indexé par Media Composer. Vérifié : fenêtre de 30 s, segments de 18 fichiers supprimés ou sauvés entiers.",
+      "Noms uniques : le suffixe de piste reste en fin de nom (<clip>_2_v1.mxf)."
+    ],
     "★ MXF lisible en cours écrit par bmx : une partition indexée par seconde (0.21.0)": [
       "★ Le MXF « lisible pendant l'enregistrement » est désormais emballé par bmx (BBC, image média ≥ 0.23) pour ProRes (Proxy à 4444) et DNxHD SQ/HQ : ffmpeg n'encode plus que la vidéo (flux brut vers un tube), le script écrit l'audio directement en PCM 24 bits dans les tubes de raw2bmx, qui écrit une partition indexée PAR SECONDE. Le MXF d'ffmpeg n'en écrivait qu'une toutes les 250 unités en débit variable et AUCUNE en DNxHD : un logiciel de montage qui suit les partitions voyait l'enregistrement par paliers de 5 s, ou pas du tout.",
       "Audio en pistes MONO dans le MXF bmx (8 par entrée audio — 16 pistes pour 2 entrées), la disposition attendue par les logiciels de montage broadcast.",

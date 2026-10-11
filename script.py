@@ -141,7 +141,7 @@ PROFILES = {{
 # compris) : x264 → MOV seulement (le MXF n'admet pas l'AAC, et un seek dans un MXF H.264 en GOP
 # long fait PLANTER mxfdemux, même sur un fichier clos) ; FFV1 → MXF seulement (avdec_ffv1 ne
 # décode rien d'un FFV1 en MOV) ; ProRes et DNxHD/HR → les deux.
-GROWING_EXT = {{"mov": ".mov", "mxf": ".mxf"}}
+GROWING_EXT = {{"mov": ".mov", "mxf": ".mxf", "avid": "_v1.mxf"}}
 _FRAG_US = 1_000_000                  # durée d'un fragment MOV : la latence de lecture en différé
 
 # MXF par bmx (BBC, image média ≥ 0.23) : ffmpeg ENCODE la vidéo seule, le script écrit l'audio
@@ -174,6 +174,22 @@ def _bmx_video_opt(profile_name):
     return None
 
 
+# AVID : OP-Atom « growing file » d'Avid (`raw2bmx -t avid --avid-gf`) — UN fichier par piste
+# (<clip>_v1.mxf, <clip>_a1.mxf… une piste audio MONO par canal), rangés là où Media Composer les
+# indexe de lui-même : <racine média>/Avid MediaFiles/MXF/<recorder>.1/ (la racine média doit être
+# montée comme un volume sur le poste de montage). Media Composer affiche « Capture in Progress »
+# pendant l'écriture. DNxHD SQ/HQ SEULEMENT, mesuré le 2026-10-11 avec bmx 1.6 : ProRes refusé en
+# OP-Atom Avid, DNxHR refusé par l'analyseur VC-3, H.264 accepté mais « work-in-progress » chez bmx
+# et hors des codecs d'Edit While Ingest d'Avid. Pas de repli ffmpeg : sans raw2bmx, refusé.
+# Le player ne suit PAS ce format en cours d'écriture (GStreamer ne reconnaît pas l'en-tête
+# « growing » d'Avid) ; la vidéo se relit une fois le clip clos.
+_AVID_REL = os.path.join("Avid MediaFiles", "MXF")
+
+
+def _avid_dir():
+    return os.path.join(_AVID_REL, "%s.1" % (HOSTNAME or "recorder"))
+
+
 def _mxf_writer(profile_name):
     """« bmx » ou « ffmpeg » : qui écrit le MXF lisible en cours pour ce profil."""
     return "bmx" if (_bmx_video_opt(profile_name) and os.access(_RAW2BMX, os.X_OK)) else "ffmpeg"
@@ -187,6 +203,8 @@ def _growing_allowed(profile_name):
         return ("mov",)
     if codec == "ffv1":
         return ("mxf",)
+    if codec == "dnxhd" and _mxf_writer(profile_name) == "bmx":
+        return ("mov", "mxf", "avid")
     return ("mov", "mxf")
 
 
@@ -226,7 +244,7 @@ state = {{
     "clip_counter":     0,
     "tc_source":        TC_SOURCE,
     "loop_minutes":     float(CONFIG.get("loop_minutes") or 0),   # 0 = pas de boucle
-    "growing":          _norm_growing(CONFIG.get("growing")),       # "" | mov | mxf
+    "growing":          _norm_growing(CONFIG.get("growing")),       # "" | mov | mxf | avid
     "anc_shm":          (CONFIG.get("anc_shm") or "").strip(),
     "fmt":              None,   # format injecté via POST /input{{format:...}} par l'orchestrateur
 }}
@@ -442,6 +460,10 @@ def _make_filename(tpl, counter, profile_name, growing=""):
         # modèle qui le contredirait est remplacée.
         if name.lower().endswith(_MEDIA_EXTS):
             name = name[:name.rfind(".")]
+        if growing == "avid":
+            # Media Composer n'indexe que les fichiers posés DIRECTEMENT dans un dossier de
+            # « Avid MediaFiles/MXF » : les sous-dossiers du modèle sont aplatis dans le nom.
+            name = os.path.join(_avid_dir(), name.replace("/", "_"))
         return name + GROWING_EXT[growing]
     if not name.lower().endswith(_MEDIA_EXTS):
         p = PROFILES.get(profile_name) or {{}}
@@ -595,11 +617,15 @@ def _build_ffmpeg_cmd(out, profile_name, lyt, fifos, start_tc=None, growing="", 
     return cmd
 
 
-def _build_raw2bmx_cmd(out, profile_name, lyt, vfifo, afifos, start_tc, clip):
+def _build_raw2bmx_cmd(out, profile_name, lyt, vfifo, afifos, start_tc, clip, avid=False):
+    """`out` : le fichier (OP1a) ou, en Avid, le PRÉFIXE des fichiers OP-Atom."""
     num, den = lyt["frame_rate"]
-    cmd = [_RAW2BMX, "--log-level", "2", "-t", "op1a", "--index-follows",
-           "--part", str(max(1, lyt["frame_fps"])),           # une partition indexée par seconde
-           "-f", "%d/%d" % (num, den), "--clip", clip, "-o", out]
+    if avid:
+        cmd = [_RAW2BMX, "--log-level", "2", "-t", "avid", "--avid-gf", "--tape", HOSTNAME or "recorder"]
+    else:
+        cmd = [_RAW2BMX, "--log-level", "2", "-t", "op1a", "--index-follows",
+               "--part", str(max(1, lyt["frame_fps"]))]       # une partition indexée par seconde
+    cmd += ["-f", "%d/%d" % (num, den), "--clip", clip, "-o", out]
     if start_tc:
         cmd += ["-y", start_tc]
     cmd += [_bmx_video_opt(profile_name), vfifo]
@@ -685,6 +711,9 @@ def _unique_name(name):
     """Nom libre sous MEDIA_ROOT : un modèle sans `%n%` ni `%heure%` donnait le MÊME nom à chaque
     segment, et `ffmpeg -y` écrasait le précédent sans un mot. Suffixe _2, _3… si besoin."""
     base, ext = os.path.splitext(name)
+    if name.endswith(GROWING_EXT["avid"]):
+        # Avid : le suffixe de piste reste en fin de nom (<clip>_2_v1.mxf, pas <clip>_v1_2.mxf).
+        base, ext = name[:-len(GROWING_EXT["avid"])], GROWING_EXT["avid"]
     cand, i = name, 1
     while os.path.exists(os.path.join(MEDIA_ROOT, cand)):
         i += 1
@@ -715,7 +744,8 @@ class _Segment:
                 log("fifo %s : %s" % (fifo, e), "warning")
         # MXF lisible en cours : bmx quand il sait emballer ce codec (cf. _mxf_writer).
         self.wrap = None
-        self.bmx = sess.growing == "mxf" and _mxf_writer(sess.profile) == "bmx"
+        self.avid = sess.growing == "avid"
+        self.bmx = self.avid or (sess.growing == "mxf" and _mxf_writer(sess.profile) == "bmx")
         if self.bmx:
             self.vfifo = "/tmp/recorder_video_%d.raw" % counter
             try:
@@ -724,9 +754,11 @@ class _Segment:
                 os.mkfifo(self.vfifo)
             except Exception as e:
                 log("fifo %s : %s" % (self.vfifo, e), "warning")
+            out = self.path[:-len(GROWING_EXT["avid"])] if self.avid else self.path
             self.wrap = subprocess.Popen(
-                _build_raw2bmx_cmd(self.path, sess.profile, lyt, self.vfifo, self.fifos, self.tc,
-                                   os.path.splitext(os.path.basename(self.name))[0]),
+                _build_raw2bmx_cmd(out, sess.profile, lyt, self.vfifo, self.fifos, self.tc,
+                                   os.path.basename(out) if self.avid else os.path.splitext(os.path.basename(self.name))[0],
+                                   avid=self.avid),
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             threading.Thread(target=_drain_ffmpeg_stderr, args=(self.wrap, "raw2bmx"), daemon=True).start()
             self.proc = subprocess.Popen(_build_ffmpeg_cmd(self.vfifo, sess.profile, lyt, [], video_only=True),
@@ -747,7 +779,7 @@ class _Segment:
         if sess.growing:
             self._sidecar("recording")
         log("enregistrement [%s%s] %dx%d@%s%s %s TC %s → %s" % (
-            sess.profile, (" lisible en cours, %s%s" % (sess.growing, " par bmx" if self.bmx else ""))
+            sess.profile, (" lisible en cours, %s%s" % (sess.growing, " par bmx" if self.bmx and not self.avid else ""))
             if sess.growing else "", lyt["width"], lyt["frame_height"], "%d/%d" % lyt["frame_rate"],
             "i" if lyt["interlaced"] else "p", lyt["chroma"], self.tc, self.path), "info")
 
@@ -806,6 +838,20 @@ class _Segment:
             self._sidecar("recording")
         return True
 
+    def files(self):
+        """Tous les fichiers du segment, sidecar compris : en Avid, un fichier OP-Atom par piste."""
+        if self.avid:
+            pre = self.path[:-len(GROWING_EXT["avid"])]
+            d = os.path.dirname(pre)
+            try:
+                out = [os.path.join(d, f) for f in os.listdir(d)
+                       if f.startswith(os.path.basename(pre) + "_") and f.endswith(".mxf")]
+            except OSError:
+                out = [self.path]
+        else:
+            out = [self.path]
+        return out + [self.path + ".xml"]
+
     def dead(self):
         return self.proc.poll() is not None or (self.wrap is not None and self.wrap.poll() is not None)
 
@@ -841,7 +887,8 @@ class _Segment:
         log("fichier clos : %s — %d trames, ffmpeg code %s" % (self.name, self.frames, rc),
             "info" if rc == 0 else "error")
         with self.sess.loop_lock:
-            self.sess.closed.append({{"path": self.path, "end": time.time(), "frames": self.frames}})
+            self.sess.closed.append({{"path": self.path, "end": time.time(), "frames": self.frames,
+                                      "files": self.files()}})
         if self.sess.loop_s:
             _loop_retention(self.sess)
         return rc
@@ -1128,7 +1175,7 @@ def _loop_retention(sess):
         keep = []
         for c in sess.closed:
             if c["end"] < limit:
-                for f in (c["path"], c["path"] + ".xml"):
+                for f in c.get("files") or (c["path"], c["path"] + ".xml"):
                     try: os.remove(f)
                     except OSError: pass
                 log("boucle : %s supprimé (hors fenêtre de %d s)" % (
@@ -1151,15 +1198,20 @@ def _loop_save(sess, minutes):
         t.join(timeout=_FFMPEG_FINISH_S + 5)
     span = (minutes * 60) if minutes else (sess.loop_s or 10 ** 9)
     since = time.time() - span
-    sub = os.path.dirname(_make_filename(sess.tpl, 0, sess.profile))
-    folder = os.path.join(sub, "boucle_%s" % datetime.datetime.now().strftime("%Y%m%d_%H%M%S"))
+    stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    if sess.growing == "avid":
+        # Dossier FRÈRE sous « Avid MediaFiles/MXF » : Media Composer continue de voir les clips.
+        folder = os.path.join(_AVID_REL, "%s.boucle_%s" % (HOSTNAME or "recorder", stamp))
+    else:
+        sub = os.path.dirname(_make_filename(sess.tpl, 0, sess.profile))
+        folder = os.path.join(sub, "boucle_%s" % stamp)
     os.makedirs(os.path.join(MEDIA_ROOT, folder), exist_ok=True)
     moved = []
     with sess.loop_lock:
         keep = []
         for c in sess.closed:
             if c["end"] >= since:
-                for f in (c["path"], c["path"] + ".xml"):
+                for f in c.get("files") or (c["path"], c["path"] + ".xml"):
                     if os.path.exists(f):
                         os.replace(f, os.path.join(MEDIA_ROOT, folder, os.path.basename(f)))
                 moved.append(os.path.basename(c["path"]))

@@ -89,6 +89,8 @@ Un flux entrelacé (1080i…) est enregistré **tel quel**, sans désentrelaceme
 La section bibliothèque liste les clips enregistrés avec durée, taille et date. Le clip en cours d'enregistrement est marqué **live**. Un clip peut être **supprimé** depuis la bibliothèque
 (action irréversible — le fichier est effacé du stockage).
 
+Chaque clip écrit son **identité** dans son sidecar : la base des médias l'importe d'elle-même, dès le début de l'enregistrement, dans le projet du recorder. La bibliothèque est la bibliothèque commune (bins, recherche, fiche Infos) ouverte sur les clips du recorder. Si la création automatique des proxys est activée (Réglages → Médias → Base des médias), un proxy de lecture est demandé à la fermeture du clip.
+
 ## Journal (diagnostic)
 
 `log_level` (défaut « Événements ») : les événements marquants (démarrage/arrêt d'enregistrement,

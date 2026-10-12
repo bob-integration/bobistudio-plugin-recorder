@@ -11,7 +11,7 @@
 # str.format() TEMPLATE: ONLY placeholders are {config}, {hostname}, {plugin_version}.
 # Every other literal brace MUST be doubled {{ }}.
 # ─────────────────────────────────────────────────────────────────────────────
-import os, shutil, time, json, signal, threading, subprocess, datetime, sqlite3, collections, queue
+import os, re, shutil, time, json, signal, threading, subprocess, datetime, sqlite3, collections, queue
 from http.server import HTTPServer, BaseHTTPRequestHandler
 import numpy as np
 import bobimxl   # migration MXL : vidéo (Reader) + audio (AudioReader) + ANC (data Reader) — Phases 1/3
@@ -890,6 +890,80 @@ class _PipeWriter:
                 pass
 
 
+# CODE DU MÉDIA dans le nom de fichier (règle du 2026-10-12, docs/chantiers/MEDIAS_REGISTRE.md) :
+# tout fichier créé par le système sur le volume d'un NŒUD s'appelle `<base>__<code>.<ext>`, code =
+# les 6 premiers caractères hexadécimaux de l'identité du média (8 si un AUTRE média occupe déjà ce
+# nom dans le dossier). Avid OP-Atom : le code va sur la base du clip, avant `_v1`/`_aN`. L'identité
+# est tirée AVANT le nom (elle est dans le nom). Pas de code sur un STOCKAGE RÉSEAU (montage pendant
+# l'enregistrement : le monteur ne doit pas le voir). MÊME règle que app/media_naming.py, vérifiée
+# par tests/verif_code_media_nom.py — changer les deux ensemble.
+_CODE_RE = re.compile(r"^(.+?)__([0-9a-f]{{8}}|[0-9a-f]{{6}})((?:_[va]\d{{1,3}}|_proxy)?)(\.[^./]{{1,8}})?$")
+_SIDECAR_ID_RE = re.compile(r'<media\b[^>]*?\bid="([^"]+)"')
+# Systèmes de fichiers RÉSEAU (vus dans /proc/mounts du conteneur : un partage monté sur l'hôte puis
+# passé au conteneur garde son type).
+_NETWORK_FS = ("nfs", "nfs4", "cifs", "smb3", "smbfs", "fuse.sshfs", "ceph", "glusterfs", "fuse.glusterfs",
+               "9p", "afs", "lustre", "beegfs", "fuse.s3fs", "fuse.rclone")
+_MOUNTS = "/proc/mounts"
+
+
+def _strip_code(name):
+    m = _CODE_RE.match(name)
+    return (m.group(1) + m.group(3) + (m.group(4) or "")) if m else name
+
+
+def _coded(rel, mid, n=6, avid=False):
+    d, b = os.path.split(rel)
+    b = _strip_code(b)
+    stem, ext = os.path.splitext(b)
+    tail = ""
+    if avid and b.endswith(GROWING_EXT["avid"]):
+        stem, tail, ext = b[:-len(GROWING_EXT["avid"])], "_v1", ".mxf"
+    out = "%s__%s%s%s" % (stem, mid.replace("-", "").lower()[:n], tail, ext)
+    return os.path.join(d, out) if d else out
+
+
+def _owner(rel):
+    """Identité du média qui porte déjà ce nom (sidecar), "" si inconnue, None si le nom est libre."""
+    full = os.path.join(MEDIA_ROOT, rel)
+    if not os.path.exists(full):
+        return None
+    try:
+        with open(full + ".xml", "r", encoding="utf-8", errors="replace") as f:
+            m = _SIDECAR_ID_RE.search(f.read(65536))
+        return m.group(1) if m else ""
+    except OSError:
+        return ""
+
+
+def _network_fs(path):
+    """True si `path` (ou son plus proche parent existant) est sur un système de fichiers réseau."""
+    p = os.path.realpath(path)
+    while p and not os.path.exists(p):
+        p = os.path.dirname(p)
+    best, fs = "", ""
+    try:
+        with open(_MOUNTS, "r") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) < 3:
+                    continue
+                mp = parts[1].replace("\\040", " ")
+                if (p == mp or p.startswith(mp.rstrip("/") + "/")) and len(mp) >= len(best):
+                    best, fs = mp, parts[2]
+    except OSError:
+        return False
+    return fs in _NETWORK_FS
+
+
+def _coded_free(name, mid, avid=False):
+    """Nom codé libre pour le média `mid` (6, puis 8 caractères si un autre média l'occupe)."""
+    for n in (6, 8):
+        cand = _coded(name, mid, n, avid)
+        if _owner(cand) is None:
+            return cand
+    return _unique_name(_coded(name, mid, 8, avid))
+
+
 def _unique_name(name):
     """Nom libre sous MEDIA_ROOT : un modèle sans `%n%` ni `%heure%` donnait le MÊME nom à chaque
     segment, et `ffmpeg -y` écrasait le précédent sans un mot. Suffixe _2, _3… si besoin."""
@@ -910,8 +984,15 @@ class _Segment:
     def __init__(self, sess, k_start, counter):
         self.sess = sess; self.k_start = k_start; self.frames = 0
         lyt = sess.lyt
-        self.name = _unique_name(_make_filename(sess.tpl, counter, sess.profile, sess.growing))
+        # Identité du média AVANT le nom de fichier : elle y figure (code), puis dans le sidecar.
+        import uuid as _uuid
+        self.media_id = str(_uuid.uuid4())
+        name0 = _make_filename(sess.tpl, counter, sess.profile, sess.growing)
+        self.coded = not _network_fs(os.path.join(MEDIA_ROOT, name0))
+        self.name = (_coded_free(name0, self.media_id, avid=sess.growing == "avid") if self.coded
+                     else _unique_name(name0))
         self.path = os.path.join(MEDIA_ROOT, self.name)
+        _media_ids[self.path] = self.media_id
         try:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
         except OSError as e:
@@ -941,7 +1022,9 @@ class _Segment:
             out = self.path[:-len(GROWING_EXT["avid"])] if self.avid else self.path
             self.wrap = subprocess.Popen(
                 _build_raw2bmx_cmd(out, sess.profile, lyt, self.vfifo, self.fifos, self.tc,
-                                   os.path.basename(out) if self.avid else os.path.splitext(os.path.basename(self.name))[0],
+                                   # Nom du CLIP (vu dans le logiciel de montage) : sans le code.
+                                   _strip_code(os.path.basename(out) if self.avid
+                                               else os.path.splitext(os.path.basename(self.name))[0]),
                                    avid=self.avid, tracks=self.tracks),
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             threading.Thread(target=_drain_ffmpeg_stderr, args=(self.wrap, "raw2bmx"), daemon=True).start()
@@ -1652,6 +1735,8 @@ class ControlHandler(BaseHTTPRequestHandler):
                 "capture_latency_ms": metrics.get("capture_latency_ms"),
                 "ffmpeg_log":       list(metrics.get("ffmpeg_log") or [])[-10:],
                 "file":             s["file"],
+                # Nom AFFICHÉ (le nom du média) : sans le code du média, qui reste dans `file`.
+                "file_name":        _strip_code(os.path.basename(s["file"] or "")),
                 "duration_s":       round(dur, 1),
                 "size_bytes":       size,
                 "video_shm":        s["video_shm"],
@@ -1715,7 +1800,7 @@ class ControlHandler(BaseHTTPRequestHandler):
                             dur = None
                         else:
                             dur = _get_duration(fn, int(st.st_mtime), st.st_size)
-                        clips.append({{"name": fn, "size_bytes": st.st_size,
+                        clips.append({{"name": fn, "label": _strip_code(fn), "size_bytes": st.st_size,
                                        "mtime": int(st.st_mtime), "duration_s": dur}})
                     except Exception:
                         pass

@@ -1,7 +1,13 @@
 {
-  "version": "0.25.0",
-  "date": "2026-10-11",
+  "version": "0.27.0",
+  "date": "2026-10-12",
   "changes": {
+    "★ Code du média dans le nom de fichier (0.27.0)": [
+      "★ Chaque fichier enregistré sur le volume du nœud porte à la fin de son nom le code de son média : `<base>__<code>.<ext>`, code = les 6 premiers caractères hexadécimaux de son identité (8 si un autre média occupe déjà ce nom dans le dossier). L'identité est tirée AVANT le nom (elle y figure) puis écrite dans le sidecar, comme avant. Le modèle de nom (nom, heure, compteur) reste celui choisi ; le code s'ajoute à la fin de la base.",
+      "★ Avid OP-Atom : le code va sur la base du clip, avant `_v1`/`_aN` (`<clip>__<code>_v1.mxf`) ; le NOM DU CLIP vu par Media Composer reste sans code.",
+      "Pas de code sur un stockage RÉSEAU (système de fichiers nfs/cifs/smb… lu dans /proc/mounts) : le monteur voit le nom du modèle tel quel. Rien de rétroactif : les fichiers déjà enregistrés gardent leur nom.",
+      "Affichage : `/status.file_name` et `/clips[].label` = nom sans code (le nom complet reste dans `file` / `name`, en infobulle)."
+    ],
     "★ Clips dans la base des médias, bibliothèque commune (0.25.0)": [
       "★ Chaque fichier enregistré porte son identité dans son sidecar (`<media id=… origin=\"recorder\">`), tirée à la première écriture et gardée pour toutes les réécritures : la base des médias l'importe d'elle-même, dès le début de l'enregistrement (les tampons de boucle non sauvegardés exceptés). Le producteur (ce recorder) est retenu.",
       "★ La bibliothèque devient la bibliothèque commune, ouverte sur les clips de ce recorder (filtre « Producteur », à retirer pour toute la base) ; suppression d'un clip par la fiche « Infos ». Démarrer / arrêter un enregistrement ou sauvegarder une boucle demande l'analyse du nœud : le clip apparaît sans attendre l'analyse périodique."

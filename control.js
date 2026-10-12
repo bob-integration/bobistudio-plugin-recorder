@@ -423,7 +423,8 @@ window.MXLPlugins["recorder"] = {
           ? `clip ${s.clip_counter}${s.segment_duration > 0 ? ' · seg ' + fmtDur(s.segment_duration) : ''}${s.loop_minutes ? ' · ' + T('plugin.recorder.loop','Boucle') + ' ' + s.loop_minutes + ' min' : ''}`
           : '';
         $('.rc-clip-info').textContent = clipInfo;
-        $('.rc-filename').textContent  = rec && s.file ? s.file.split('/').pop() : '';
+        $('.rc-filename').textContent  = rec && s.file ? (s.file_name || s.file.split('/').pop()) : '';
+        $('.rc-filename').title = rec && s.file ? s.file.split('/').pop() : '';
 
         // Ce que la capture a dû remplacer, et l'arrêt anormal d'ffmpeg (reste affiché après l'arrêt)
         const lines = [];

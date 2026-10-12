@@ -76,6 +76,8 @@ Pendant l'écriture, le sidecar `<fichier>.xml` porte `<status>recording</status
 
 Template avec variables : `%date%` (YYYYMMDD), `%heure%` (HHMMSS), `%n%` (compteur). Exemple : `tournage_%date%_%heure%` → `tournage_20260531_141500.mp4`.
 
+**Code du média** : chaque fichier reçoit à la fin de son nom le code de son média (les 6 premiers caractères de son identité ; 8 dans le cas rare où un autre média occupe déjà ce nom) : `tournage_20260531_141500__3f9a1c.mp4`. Le reste du nom suit le modèle. En Avid, le code va sur la base du clip, avant le suffixe de piste (`<clip>__3f9a1c_v1.mxf`, `<clip>__3f9a1c_a1.mxf`…) ; le **nom du clip** vu par Media Composer reste sans code. Partout dans l'interface, c'est le **nom du média** qui s'affiche (sans code) ; le nom de fichier complet est dans la fiche Infos → Emplacements. Un enregistrement écrit directement sur un **stockage réseau** ne reçoit pas de code (le monteur voit le nom du modèle tel quel). Le code est retiré quand le fichier sort du nœud (export de projet, téléchargement).
+
 ## Timecode
 
 Source du timecode enregistré (`tc_source`) : **zéro** (compteur depuis le début du fichier), **ANC** (timecode lu dans le flux ancillaire câblé, ex. celui d'un player) ou **PTP** (heure du jour de l'horloge de référence).

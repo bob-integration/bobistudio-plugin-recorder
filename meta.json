@@ -1,7 +1,11 @@
 {
-  "version": "0.27.0",
-  "date": "2026-10-12",
+  "version": "0.27.1",
+  "date": "2026-10-16",
   "changes": {
+    "Versions d'un média (0.27.1)": [
+      "Le code du média se lit aussi suivi d'une clé de VERSION (`clip__a1b2c3_h264.mp4`, règle du 2026-10-16) : un enregistrement nommé d'après un tel fichier ne cumule ni le code ni la clé. Même règle que app/media_naming.py (tests/verif_code_media_nom.py).",
+      "REDÉPLOIEMENT du conteneur requis."
+    ],
     "★ Code du média dans le nom de fichier (0.27.0)": [
       "★ Chaque fichier enregistré sur le volume du nœud porte à la fin de son nom le code de son média : `<base>__<code>.<ext>`, code = les 6 premiers caractères hexadécimaux de son identité (8 si un autre média occupe déjà ce nom dans le dossier). L'identité est tirée AVANT le nom (elle y figure) puis écrite dans le sidecar, comme avant. Le modèle de nom (nom, heure, compteur) reste celui choisi ; le code s'ajoute à la fin de la base.",
       "★ Avid OP-Atom : le code va sur la base du clip, avant `_v1`/`_aN` (`<clip>__<code>_v1.mxf`) ; le NOM DU CLIP vu par Media Composer reste sans code.",

@@ -897,7 +897,9 @@ class _PipeWriter:
 # est tirée AVANT le nom (elle est dans le nom). Pas de code sur un STOCKAGE RÉSEAU (montage pendant
 # l'enregistrement : le monteur ne doit pas le voir). MÊME règle que app/media_naming.py, vérifiée
 # par tests/verif_code_media_nom.py — changer les deux ensemble.
-_CODE_RE = re.compile(r"^(.+?)__([0-9a-f]{{8}}|[0-9a-f]{{6}})((?:_[va]\d{{1,3}}|_proxy)?)(\.[^./]{{1,8}})?$")
+# Après le code : piste Avid / `_proxy` (gardés), ou la clé d'une VERSION du média (retirée avec le
+# code — `clip__a1b2c3_h264.mp4` → `clip.mp4`, règle du 2026-10-16).
+_CODE_RE = re.compile(r"^(.+?)__([0-9a-f]{{8}}|[0-9a-f]{{6}})(?:(_[va]\d{{1,3}}|_proxy)|_[a-z][a-z0-9]{{0,15}})?(\.[^./]{{1,8}})?$")
 _SIDECAR_ID_RE = re.compile(r'<media\b[^>]*?\bid="([^"]+)"')
 # Systèmes de fichiers RÉSEAU (vus dans /proc/mounts du conteneur : un partage monté sur l'hôte puis
 # passé au conteneur garde son type).
@@ -908,7 +910,7 @@ _MOUNTS = "/proc/mounts"
 
 def _strip_code(name):
     m = _CODE_RE.match(name)
-    return (m.group(1) + m.group(3) + (m.group(4) or "")) if m else name
+    return (m.group(1) + (m.group(3) or "") + (m.group(4) or "")) if m else name
 
 
 def _coded(rel, mid, n=6, avid=False):

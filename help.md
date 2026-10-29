@@ -6,11 +6,11 @@ Enregistre un flux MXL (vidéo + N pistes audio) vers un fichier. Profils codec 
 
 La page ne garde que l'**exploitation** : source, **nom du prochain enregistrement** (modifiable), état, durée, espace restant, REC / STOP, bibliothèque, et le **préréglage** appliqué (« modifié » s'il a été retouché depuis). Tous les réglages techniques sont dans la fenêtre **Réglages…**.
 
-- **Préréglage** = profil, segmentation, boucle, fichier lisible, audio, timecode et **dossier**. Le nom du prochain enregistrement n'en fait PAS partie (il est propre à chaque recorder). Enregistrer, appliquer, supprimer, exporter / importer entre serveurs : fenêtre Réglages.
+- **Préréglage** = profil, segmentation, boucle, fichier lisible, audio et timecode. Le nom du prochain enregistrement et le **bin** n'en font PAS partie (ils sont propres à chaque recorder ; un bin appartient à un projet, un préréglage s'applique à des recorders de projets différents et s'exporte entre serveurs). Enregistrer, appliquer, supprimer, exporter / importer entre serveurs : fenêtre Réglages.
 - **Appliquer** n'interrompt jamais un enregistrement : le réglage vaut pour le suivant.
-- Onglet **Tous les recorders** : un tableau (source, nom du prochain fichier modifiable dans la cellule, préréglage et écart, état, durée, espace). Sélection multiple : appliquer un préréglage, changer le dossier, REC / STOP groupés.
+- Onglet **Tous les recorders** : un tableau (source, nom du prochain fichier modifiable dans la cellule, préréglage et écart, état, durée, espace). Sélection multiple : appliquer un préréglage, changer le bin (ceux du projet du recorder ouvert, et les bins globaux ; un recorder d'un autre projet est refusé), REC / STOP groupés.
 - **Créer plusieurs…** : préréglage, nombre, nœud, modèle de nom (`{n}` = numéro) et sources (une par ligne, `vidéo[, audio]`) ; un recorder par source, le même préréglage partout.
-- **Macros** : action « Régler » (tous les réglages d'un préréglage, plus nom et dossier), « Appliquer un préréglage » (rappel du store), et `start` accepte nom et dossier. États lisibles : préréglage, dossier, nom, durée, espace libre.
+- **Macros** : action « Régler » (tous les réglages d'un préréglage, plus nom et bin), « Appliquer un préréglage » (rappel du store), et `start` accepte nom et bin (identifiant du bin, 0 = aucun). États lisibles : préréglage, bin, nom, durée, espace libre.
 
 ## Sources
 
@@ -72,6 +72,10 @@ Pendant l'écriture, le sidecar `<fichier>.xml` porte `<status>recording</status
 
 > Monter un fichier en cours d'écriture dépend aussi du logiciel de montage (rafraîchissement des « growing files ») : à vérifier avec le vôtre.
 
+## Où vont les fichiers : la base des médias, et un bin au choix
+
+Il n'y a **pas de dossier** à choisir : en local, un clip se retrouve par la base des médias, pas par le disque. Chaque clip entre dans la base dès le début de l'enregistrement, dans le **projet** du recorder ; réglez un **bin** (fenêtre Réglages → Bin) pour l'y ranger aussi. Le bin est celui choisi au moment de lancer l'enregistrement ; un clip retiré du bin ensuite n'y est pas remis. Seuls les bins ordinaires (pas les bins intelligents), globaux ou du projet du recorder, sont proposés. Sur le disque, le recorder écrit dans un dossier à son nom, géré par le système (l'emplacement exact figure dans la fiche Infos → Emplacements). En **Avid**, l'arborescence reste celle qu'impose Media Composer. Enregistrer sur un serveur distant ou un disque externe — où un dossier aura de nouveau un sens — viendra à part.
+
 ## Nommage
 
 Template avec variables : `%date%` (YYYYMMDD), `%heure%` (HHMMSS), `%n%` (compteur). Exemple : `tournage_%date%_%heure%` → `tournage_20260531_141500.mp4`.
@@ -103,7 +107,7 @@ journal Docker n'est pas roté. Réglable à chaud (`/log_level`, sans redéploi
 
 ## Notes
 
-- Le conteneur doit être associé à un projet pour accéder au bon dossier de stockage
-- Le modèle de nom peut contenir des sous-dossiers (`projet/rec_%n%`) ; il ne peut pas sortir de la racine média
+- Le conteneur doit être associé à un projet : ses clips y entrent, et ses bins sont proposés
+- Un « / » dans le modèle de nom n'ouvre pas de sous-dossier : il devient « _ » dans le nom
 - **ProRes 4444** est enregistré en 4:4:4 10 bits **sans canal alpha** (le recorder ne câble qu'une entrée vidéo)
 - Chaque piste audio porte les **8 canaux** de son flux

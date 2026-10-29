@@ -83,8 +83,8 @@
       <span class="rc-bulk-n"></span>
       <select class="rc-bulk-preset"></select>
       <button class="rc-bulk-apply btn-ghost" data-i18n="plugin.recorder.bulk_apply">Appliquer le préréglage</button>
-      <input class="rc-bulk-folder" spellcheck="false" data-i18n-ph="plugin.recorder.folder_ph" placeholder="dossier">
-      <button class="rc-bulk-setfolder btn-ghost" data-i18n="plugin.recorder.bulk_folder">Changer le dossier</button>
+      <select class="rc-bulk-bin"></select>
+      <button class="rc-bulk-setbin btn-ghost" data-i18n="plugin.recorder.bulk_bin">Changer le bin</button>
       <button class="rc-bulk-rec btn-ghost rc-bulk-recbtn" data-i18n="plugin.recorder.bulk_rec">REC</button>
       <button class="rc-bulk-stop btn-ghost" data-i18n="plugin.recorder.bulk_stop">STOP</button>
       <button class="rc-create-open btn-ghost" data-i18n="plugin.recorder.create_btn">Créer plusieurs…</button>
@@ -266,10 +266,10 @@
 
 
         <div class="rc-section">
-          <div class="rc-section-hd" data-i18n="plugin.recorder.folder">Dossier</div>
+          <div class="rc-section-hd" data-i18n="plugin.recorder.bin">Bin</div>
           <div class="rc-section-body">
-            <input class="rc-folder" spellcheck="false" placeholder="" data-i18n-ph="plugin.recorder.folder_ph">
-            <span class="rc-grow-note" data-i18n="plugin.recorder.folder_help">Sous-dossier de la racine média (vide = racine). Ignoré en Avid.</span>
+            <select class="rc-bin"></select>
+            <span class="rc-grow-note" data-i18n="plugin.recorder.bin_help">Les clips entrent dans la base des médias, dans le projet du recorder ; choisissez un bin pour les y ranger aussi. Propre à ce recorder : ne fait pas partie du préréglage.</span>
           </div>
         </div>
         <div class="rc-section">

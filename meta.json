@@ -1,7 +1,13 @@
 {
-  "version": "0.27.1",
-  "date": "2026-10-16",
+  "version": "0.27.2",
+  "date": "2026-10-29",
   "changes": {
+    "Plus de dossier : la base des médias et un bin (0.27.2)": [
+      "En local, l'exploitant n'a plus de dossier à choisir (décision du 29/10) : ses clips sont dans la base des médias, dans le projet du recorder, et se rangent dans des bins. Le champ « Dossier » disparaît de la fenêtre Réglages, des préréglages, de l'onglet « Tous les recorders » et des macros ; un dossier enregistré dans un ancien préréglage est ignoré.",
+      "★ Nouveau réglage « Bin » (fenêtre Réglages, action groupée, macros « Régler » et `start`, état lisible) : chaque clip est rangé dans ce bin quand la base l'importe. Bins ordinaires globaux ou du projet du recorder seulement. Propre à chaque recorder, hors préréglage.",
+      "Sur le disque, le recorder écrit dans un dossier à son nom, géré par le système ; un « / » du modèle de nom devient « _ ». Avid inchangé. Les clips déjà enregistrés ne bougent pas.",
+      "Redéploiement du conteneur nécessaire ; le rangement dans le bin demande l'orchestrateur à jour (analyse des volumes)."
+    ],
     "Versions d'un média (0.27.1)": [
       "Le code du média se lit aussi suivi d'une clé de VERSION (`clip__a1b2c3_h264.mp4`, règle du 2026-10-16) : un enregistrement nommé d'après un tel fichier ne cumule ni le code ni la clé. Même règle que app/media_naming.py (tests/verif_code_media_nom.py).",
       "REDÉPLOIEMENT du conteneur requis."

@@ -7,13 +7,23 @@
 // Extraite par tests/verif_recorder_presets.py (marqueurs <pure> / </pure>) : une garde qui
 // exécute le VRAI code plutôt qu'une copie. Ne rien y mettre qui touche au DOM ou au réseau.
 // <pure>
+// Plus de DOSSIER (2026-10-29) : en local, les clips sont dans la base des médias et se rangent dans
+// des bins ; un `folder` d'un ancien préréglage est simplement ignoré.
 const RC_SETTING_KEYS = ['profile', 'segment_duration', 'loop_minutes', 'growing',
-                         'audio_layout', 'audio_channels', 'tc_source', 'folder'];
+                         'audio_layout', 'audio_channels', 'tc_source'];
 
-// Dossier : segments propres, jamais de « .. » ni de séparateur de tête (même règle que le conteneur).
-function rcNormFolder(v) {
-  return String(v == null ? '' : v).replace(/\\/g, '/').split('/')
-    .filter(x => x !== '' && x !== '.' && x !== '..').join('/');
+// Bins où un recorder du projet `pid` peut ranger ses clips : bins ordinaires (pas les bins
+// intelligents, dont le contenu vient d'une recherche), globaux ou de CE projet — la même règle que
+// la base à l'import (app/media_registry.py:_producer_bins). Libellé = chemin « Parent / Enfant ».
+function rcBinChoices(list, pid) {
+  const all = list || [], byId = {};
+  all.forEach(b => { byId[b.id] = b; });
+  const path = b => { const n = []; let x = b, d = 0;
+    while (x && d++ < 64) { n.unshift(x.name); x = x.parent_id != null ? byId[x.parent_id] : null; }
+    return n.join(' / '); };
+  return all.filter(b => !b.smart && (b.project_id == null || (pid != null && b.project_id === pid)))
+    .map(b => ({id: b.id, project_id: b.project_id == null ? null : b.project_id, label: path(b)}))
+    .sort((a, b) => a.label.localeCompare(b.label));
 }
 
 // Les réglages d'un préréglage / d'un état, ramenés à une forme comparable. Une clé absente
@@ -25,7 +35,6 @@ function rcPick(src) {
     if (s[k] === undefined || s[k] === null) continue;
     if (k === 'segment_duration' || k === 'audio_channels') o[k] = Math.round(Number(s[k]) || 0);
     else if (k === 'loop_minutes') o[k] = Number(s[k]) || 0;
-    else if (k === 'folder') o[k] = rcNormFolder(s[k]);
     else o[k] = String(s[k]);
   }
   return o;
@@ -98,6 +107,31 @@ window.MXLPlugins["recorder"] = {
     });
     const $ = s => el.querySelector(s);
     const $$ = s => Array.from(el.querySelectorAll(s));
+
+    // ── BINS de la base des médias : où ranger les clips (propre à chaque recorder) ──
+    const _pid = inst.project && inst.project.id != null ? inst.project.id : null;
+    let bins = [];
+    const binLabel = id => { const b = bins.find(x => x.id === Number(id)); return b ? b.label : (id ? '#' + id : ''); };
+    function fillBinSelects(cur) {
+      const opts = list => `<option value="">${esc(T('plugin.recorder.bin_none', '— aucun bin —'))}</option>`
+        + list.map(b => `<option value="${b.id}">${esc(b.label)}</option>`).join('');
+      [['.rc-bin', cur], ['.rc-bulk-bin', null]].forEach(([sel, want]) => {
+        const n = $(sel); if (!n) return;
+        const keep = want != null ? String(want || '') : n.value;
+        // Bin réglé mais plus proposé (supprimé, autre projet) : montré tel quel, pas remplacé en silence.
+        const extra = keep && !bins.some(b => String(b.id) === keep)
+          ? [{id: keep, label: fmtT('plugin.recorder.bin_gone', 'bin #{id} (introuvable)', {id: keep})}] : [];
+        n.innerHTML = opts(bins.concat(extra));
+        n.value = keep;
+      });
+    }
+    async function loadBins() {
+      try {
+        const j = await (await fetch('/api/media/bins' + (_pid != null ? '?project=' + _pid : ''))).json();
+        bins = rcBinChoices(j.bins || [], _pid);
+      } catch (_) { bins = []; }
+      fillBinSelects();
+    }
     let lastStatus = {};
     let _initialSyncDone = false;
 
@@ -244,7 +278,7 @@ window.MXLPlugins["recorder"] = {
     // Réglages du recorder tels qu'il les annonce (/status).
     const settingsOfStatus = s => rcPick({profile: s.profile, segment_duration: s.segment_duration,
       loop_minutes: s.loop_minutes, growing: s.growing, audio_layout: s.audio_layout,
-      audio_channels: s.audio_channels, tc_source: s.tc_source, folder: s.folder});
+      audio_channels: s.audio_channels, tc_source: s.tc_source});
 
     function renderPresetLine() {
       const s = lastStatus || {};
@@ -259,7 +293,7 @@ window.MXLPlugins["recorder"] = {
       else mod.textContent = T('plugin.recorder.preset_modified', 'modifié');
       const st = settingsOfStatus(s);
       $('.rc-summary').textContent = st.profile ? [st.profile, st.growing ? st.growing.toUpperCase() : '',
-        st.folder ? '/' + st.folder : ''].filter(Boolean).join(' · ') : '';
+        s.bin ? fmtT('plugin.recorder.bin_summary', 'bin {b}', {b: binLabel(s.bin)}) : ''].filter(Boolean).join(' · ') : '';
     }
 
     // ── Appliquer des réglages à un recorder : à chaud (/config) + persistance (deploy_config) ──
@@ -286,13 +320,13 @@ window.MXLPlugins["recorder"] = {
       setSeg(String(s.segment_duration || 0));
       setLoop(s.loop_minutes || 0);
       $('.rc-tpl').value = s.name_template || '';
-      $('.rc-folder').value = s.folder || '';
+      fillBinSelects(s.bin || '');
       $('.rc-tc').value = s.tc_source || 'zero';
       syncAudio();
     }
     function draftSettings() {
       return {profile: _profile, segment_duration: _seg, loop_minutes: _loop, growing: _growing,
-              audio_layout: _alay, audio_channels: _ach, tc_source: $('.rc-tc').value, folder: $('.rc-folder').value};
+              audio_layout: _alay, audio_channels: _ach, tc_source: $('.rc-tc').value};
     }
     $('.rc-open-settings').onclick = () => {
       loadDraft(lastStatus || {});
@@ -304,7 +338,8 @@ window.MXLPlugins["recorder"] = {
     };
     $('.rc-apply').onclick = async () => {
       try {
-        const j = await applySettings(vmid, draftSettings(), {name_template: $('.rc-tpl').value.trim() || 'rec_%date%_%heure%'});
+        const j = await applySettings(vmid, draftSettings(), {name_template: $('.rc-tpl').value.trim() || 'rec_%date%_%heure%',
+                                                              bin: Number($('.rc-bin').value) || 0});
         toast(j.pending ? T('plugin.recorder.applied_next', 'Réglages appliqués — valables au prochain enregistrement')
                         : T('plugin.recorder.applied', 'Réglages appliqués'), 'info');
         $('.rc-settings').close();
@@ -527,7 +562,7 @@ window.MXLPlugins["recorder"] = {
         const sts = await Promise.all(list.map(async r => {
           try { return await (await api('/status', undefined, r.vmid)).json(); } catch (_) { return null; }
         }));
-        rows = list.map((r, i) => ({vmid: r.vmid, hostname: r.hostname, status: r.status, st: sts[i]}));
+        rows = list.map((r, i) => ({vmid: r.vmid, hostname: r.hostname, status: r.status, project: r.project, st: sts[i]}));
         renderAll();
       } catch (_) {} finally { _allBusy = false; }
     }
@@ -587,9 +622,15 @@ window.MXLPlugins["recorder"] = {
       if (!p) return;
       bulk(fmtT('plugin.recorder.preset_applied', 'Préréglage « {n} » appliqué', {n: p.name}), r => applySettings(r.vmid, p.value, {preset: p.name}));
     };
-    $('.rc-bulk-setfolder').onclick = () => {
-      const f = $('.rc-bulk-folder').value;
-      bulk(T('plugin.recorder.bulk_folder', 'Changer le dossier'), r => applySettings(r.vmid, {folder: f}));
+    // Bins proposés : ceux du projet de CE recorder (et les globaux). Un recorder d'un autre projet
+    // est refusé ici plutôt que réglé sur un bin où la base ne rangerait rien.
+    $('.rc-bulk-setbin').onclick = () => {
+      const b = Number($('.rc-bulk-bin').value) || 0, bb = bins.find(x => x.id === b);
+      bulk(T('plugin.recorder.bulk_bin', 'Changer le bin'), async r => {
+        if (bb && bb.project_id != null && (!r.project || r.project.id !== bb.project_id))
+          throw new Error(T('plugin.recorder.bin_other_project', 'bin d\'un autre projet'));
+        return applySettings(r.vmid, {}, {bin: b});
+      });
     };
     $('.rc-bulk-rec').onclick = () => bulk('REC', async r => {
       const x = await api('/start', r.st && r.st.name_template ? {name_template: r.st.name_template} : {}, r.vmid);
@@ -653,6 +694,7 @@ window.MXLPlugins["recorder"] = {
     };
 
     // ── Init ─────────────────────────────────────────────────────────────
+    loadBins();
     loadPresets().then(refresh);
     if (this._timer) clearInterval(this._timer);
     // Pendant un enregistrement, la durée du clip en cours grandit : la liste suit toutes les 5 s.

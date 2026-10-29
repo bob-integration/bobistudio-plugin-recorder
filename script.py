@@ -262,10 +262,29 @@ def _norm_folder(v):
     return "/".join(parts)
 
 
-def _effective_tpl(folder, tpl):
-    """Modèle de nom réellement passé à la session : dossier + nom du prochain enregistrement."""
-    f = _norm_folder(folder)
-    return (f + "/" + tpl) if f else tpl
+# EMPLACEMENT GÉRÉ PAR LE SYSTÈME (décision du 2026-10-29) : en local, l'exploitant n'a pas de notion
+# de dossier — ses clips sont dans la base des médias et se rangent dans des BINS. Le recorder écrit
+# dans un sous-dossier à son nom (sa boucle n'y nettoie que ses fichiers ; le disque reste lisible
+# en intervention). Le dossier ne reviendra que pour une destination distante ou externe.
+REC_DIR = _norm_folder(HOSTNAME) or "recorder"
+
+
+def _effective_tpl(tpl, growing=""):
+    """Modèle de nom réellement passé à la session : dossier du recorder + nom du prochain
+    enregistrement, APLATI (un « / » du nom n'ouvre plus de sous-dossier). En Avid, pas de dossier :
+    l'arborescence est imposée par Media Composer (cf. _make_filename), et le préfixe aplati
+    finirait dans le nom du clip."""
+    name = _norm_folder(tpl).replace("/", "_") or "rec"
+    return name if growing == "avid" else REC_DIR + "/" + name
+
+
+def _norm_bin(v):
+    """Bin de la base des médias où ranger les clips : identifiant entier > 0, ou None (aucun)."""
+    try:
+        b = int(v)
+    except (TypeError, ValueError):
+        return None
+    return b if b > 0 else None
 
 
 DEFAULT_PROFILE     = str(CONFIG.get("profile") or "proxy")
@@ -296,7 +315,7 @@ state = {{
     "audio_layout":     _norm_layout(CONFIG.get("audio_layout")),   # multi | stereo | mono
     "audio_channels":   _norm_channels(CONFIG.get("audio_channels") or A_CHANNELS),
     "anc_shm":          (CONFIG.get("anc_shm") or "").strip(),
-    "folder":           _norm_folder(CONFIG.get("folder")),         # sous-dossier de MEDIA_ROOT
+    "bin":              _norm_bin(CONFIG.get("bin")),               # bin de la base des médias (None = aucun)
     "preset":           str(CONFIG.get("preset") or ""),            # préréglage appliqué en dernier (nom)
     "fmt":              None,   # format injecté via POST /input{{format:...}} par l'orchestrateur
 }}
@@ -306,7 +325,7 @@ rec = {{"proc": None}}
 # Un « préréglage » est exactement cet ensemble de clés (SETTING_KEYS, hors `name_template` qui est
 # le NOM du prochain enregistrement, propre à chaque recorder, et hors `preset`, simple étiquette).
 SETTING_KEYS = ("profile", "segment_duration", "loop_minutes", "growing", "audio_layout",
-                "audio_channels", "tc_source", "folder")
+                "audio_channels", "tc_source")
 
 
 def _apply_settings(body):
@@ -329,11 +348,14 @@ def _apply_settings(body):
         state["name_template"] = str(body["name_template"])
     if body.get("tc_source") in ("zero", "anc", "ptp"):
         state["tc_source"] = body["tc_source"]
-    if body.get("folder") is not None:
-        state["folder"] = _norm_folder(body["folder"])
+    # Le BIN est propre à chaque recorder (comme son nom), pas au préréglage : un préréglage
+    # s'exporte d'un serveur à l'autre et s'applique à des recorders de projets différents.
+    # `"bin": null` / 0 = aucun. Un ancien `folder` (macro, préréglage) est ignoré.
+    if "bin" in body:
+        state["bin"] = _norm_bin(body.get("bin"))
     if body.get("preset") is not None:
         state["preset"] = str(body["preset"])[:60]
-    return [k for k in SETTING_KEYS + ("name_template", "preset") if state.get(k) != before.get(k)]
+    return [k for k in SETTING_KEYS + ("name_template", "preset", "bin") if state.get(k) != before.get(k)]
 
 
 def _settings_path():
@@ -624,7 +646,7 @@ def _media_id(out):
 
 
 def _write_sidecar(out, prof, started, start_tc, tc_src, lyt, dur, status="closed", growing="", audio="",
-                   loop_s=0):
+                   loop_s=0, bin_id=None):
     """Écrit un sidecar <fichier>.xml portant les métadonnées du média. `dur` = durée du FICHIER
     (trames écrites / cadence), pas le temps écoulé : un arrêt qui se finalise lentement ne
     l'allonge pas.
@@ -640,7 +662,7 @@ def _write_sidecar(out, prof, started, start_tc, tc_src, lyt, dur, status="close
         created = datetime.datetime.fromtimestamp(float(started or time.time())).isoformat(timespec="seconds")
         xml = (
             '<?xml version="1.0" encoding="UTF-8"?>\n'
-            '<media id="%s" origin="recorder">\n'
+            '<media id="%s" origin="recorder"%s>\n'
             '  <file>%s</file>\n'
             '  <container>%s</container>\n'
             '  <created_at>%s</created_at>\n'
@@ -652,7 +674,7 @@ def _write_sidecar(out, prof, started, start_tc, tc_src, lyt, dur, status="close
             '  <timecode source="%s" present="true" start="%s"/>\n'
             '%s%s'
             '</media>\n'
-            % (_media_id(out), esc(os.path.basename(out)), esc(HOSTNAME), esc(created), dur, esc(status), esc(growing),
+            % (_media_id(out), (' bin="%d"' % bin_id) if bin_id else "", esc(os.path.basename(out)), esc(HOSTNAME), esc(created), dur, esc(status), esc(growing),
                esc(str(prof)),
                lyt["width"], lyt["frame_height"], lyt["frame_fps"], lyt["frame_rate"][0], lyt["frame_rate"][1],
                ("interlaced_" + lyt["field_order"]) if lyt["interlaced"] else "progressive",
@@ -1060,7 +1082,7 @@ class _Segment:
                 " ".join("+".join("%d.%d" % (i + 1, c + 1) for c in chs) for i, chs in self.tracks))
         _write_sidecar(self.path, self.sess.profile, self.started, self.tc, self.sess.tc_source,
                        self.sess.lyt, self.frames / self.sess.lyt["frame_fps_f"], status=status,
-                       growing=self.sess.growing, audio=aud, loop_s=self.sess.loop_s)
+                       growing=self.sess.growing, audio=aud, loop_s=self.sess.loop_s, bin_id=self.sess.bin)
 
     def _open_fifo(self, path):
         """Ouvre un fifo en écriture dès qu'ffmpeg l'a ouvert en lecture — et ABANDONNE s'il meurt
@@ -1172,8 +1194,9 @@ class _Session:
     """Un enregistrement : capture (fil 1) → file bornée → écriture/segmentation (fil 2)."""
 
     def __init__(self, profile, tpl, seg_s, tc_source, loop_s=0, growing="", audio_layout="multi",
-                 audio_channels=A_CHANNELS):
+                 audio_channels=A_CHANNELS, bin_id=None):
         self.profile = profile; self.tpl = tpl; self.tc_source = tc_source
+        self.bin = bin_id                # bin choisi AU DÉPART : écrit dans le sidecar de chaque fichier
         self.growing = growing
         self.audio_layout = _norm_layout(audio_layout); self.audio_channels = _norm_channels(audio_channels)
         # BOUCLE : fenêtre glissante des `loop_s` dernières secondes, faite de segments (un
@@ -1620,12 +1643,13 @@ def _loop_save(sess, minutes):
 def _start_record(profile_name=None, name_tpl=None, seg_s=None, tc_source=None):
     with state_lock:
         sess = _Session(profile_name or state["profile"],
-                        _effective_tpl(state.get("folder"), name_tpl or state["name_template"]),
+                        _effective_tpl(name_tpl or state["name_template"], state.get("growing") or ""),
                         state["segment_duration"] if seg_s is None else seg_s,
                         tc_source or state.get("tc_source") or "zero",
                         loop_s=int(float(state.get("loop_minutes") or 0) * 60),
                         growing=state.get("growing") or "",
-                        audio_layout=state.get("audio_layout"), audio_channels=state.get("audio_channels"))
+                        audio_layout=state.get("audio_layout"), audio_channels=state.get("audio_channels"),
+                        bin_id=state.get("bin"))
         vname = state["video_shm"]
     if sess.growing and sess.growing not in _growing_allowed(sess.profile):
         # Refus EXPLICITE plutôt qu'un fichier dans un autre format que celui demandé.
@@ -1779,7 +1803,8 @@ class ControlHandler(BaseHTTPRequestHandler):
                 "tc_source":        s.get("tc_source", "zero"),
                 "anc_shm":          s.get("anc_shm", ""),
                 "media_root":       MEDIA_ROOT,
-                "folder":           s.get("folder", ""),
+                "bin":              s.get("bin"),
+                "rec_dir":          REC_DIR,
                 "preset":           s.get("preset", ""),
                 "free_bytes":       _free_bytes(),
                 "log_level":        LOG_LEVEL,   # lisible en condition de macro
@@ -1791,7 +1816,11 @@ class ControlHandler(BaseHTTPRequestHandler):
                 live_file = state["file"]
                 is_recording = state["recording"]
             try:
-                for fn in sorted(os.listdir(MEDIA_ROOT), reverse=True):
+                # La racine (clips d'avant le 2026-10-29) et le dossier du recorder.
+                names = [fn for fn in os.listdir(MEDIA_ROOT)]
+                if os.path.isdir(os.path.join(MEDIA_ROOT, REC_DIR)):
+                    names += [REC_DIR + "/" + fn for fn in os.listdir(os.path.join(MEDIA_ROOT, REC_DIR))]
+                for fn in sorted(names, key=os.path.basename, reverse=True):
                     if not fn.lower().endswith(_MEDIA_EXTS):
                         continue
                     fp = os.path.join(MEDIA_ROOT, fn)
@@ -1802,7 +1831,7 @@ class ControlHandler(BaseHTTPRequestHandler):
                             dur = None
                         else:
                             dur = _get_duration(fn, int(st.st_mtime), st.st_size)
-                        clips.append({{"name": fn, "label": _strip_code(fn), "size_bytes": st.st_size,
+                        clips.append({{"name": fn, "label": _strip_code(os.path.basename(fn)), "size_bytes": st.st_size,
                                        "mtime": int(st.st_mtime), "duration_s": dur}})
                     except Exception:
                         pass
@@ -1890,7 +1919,8 @@ class ControlHandler(BaseHTTPRequestHandler):
             self._reply(200, {{"ok": True, "closed": prev, "file": sess.seg.path if sess.seg else ""}})
         elif self.path == "/clips/delete":
             name = (body.get("name") or "").strip()
-            if not name or os.sep in name or name.startswith("."):
+            base = name[len(REC_DIR) + 1:] if name.startswith(REC_DIR + "/") else name
+            if not base or os.sep in base or base.startswith("."):
                 self._reply(400, {{"error": "invalid name"}}); return
             fp = os.path.join(MEDIA_ROOT, name)
             with state_lock:
@@ -1922,7 +1952,7 @@ _load_settings()
 
 # Au démarrage : segments de boucle d'une session précédente sortis de leur fenêtre (cf. _loop_orphans).
 # Dossiers connus d'ici : la racine, celui du modèle de nom configuré, celui des clips Avid.
-threading.Thread(target=lambda: _loop_orphans(["", os.path.dirname(_make_filename(_effective_tpl(state.get("folder"), state["name_template"]), 0, state["profile"])),
+threading.Thread(target=lambda: _loop_orphans(["", REC_DIR,
                                                 _avid_dir()]), daemon=True, name="loop-orphans").start()
 threading.Thread(target=lambda: HTTPServer(("0.0.0.0", 8080), MetricsHandler).serve_forever(), daemon=True).start()
 threading.Thread(target=lambda: HTTPServer(("0.0.0.0", 8082), ControlHandler).serve_forever(), daemon=True).start()

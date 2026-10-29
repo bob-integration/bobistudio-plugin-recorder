@@ -9,7 +9,7 @@
     "class": "mode-media",
     "oklch": "0.78 0.04 230"
   },
-  "version": "0.27.1",
+  "version": "0.27.2",
   "description": "Enregistre un flux MXL vers un fichier. Profils codec (proxy/mezzanine/archive/ProRes/DNxHD), N flux audio indépendants, piste timecode (0, ST 2110-40, ou horloge PTP), fichier lisible pendant l'enregistrement (MOV fragmenté ou MXF growing), segmentation automatique, boucle et nommage par template.",
   "nav": {
     "section": "medias",
@@ -40,7 +40,7 @@
     "growing": "",
     "audio_layout": "multi",
     "audio_channels": 8,
-    "folder": "",
+    "bin": null,
     "preset": ""
   },
   "config_schema": [
@@ -160,13 +160,13 @@
       "default": "zero"
     },
     {
-      "key": "folder",
-      "label": "Dossier d'enregistrement (sous la racine média)",
-      "type": "text",
+      "key": "bin",
+      "label": "Bin de la base des médias (identifiant, vide = aucun)",
+      "type": "number",
       "hidden": true,
       "scope": "user",
       "redeploiement": false,
-      "default": ""
+      "default": null
     },
     {
       "key": "name_template",
@@ -305,9 +305,9 @@
           "type": "text"
         },
         {
-          "key": "folder",
-          "label": "Dossier (sous la racine média)",
-          "type": "text"
+          "key": "bin",
+          "label": "Bin où ranger les clips (identifiant, 0 = aucun)",
+          "type": "number"
         }
       ],
       "feedback": {
@@ -317,7 +317,7 @@
     },
     {
       "id": "set_config",
-      "label": "Régler (sans enregistrer) : profil, dossier, nom…",
+      "label": "Régler (sans enregistrer) : profil, nom, bin…",
       "endpoint": "/config",
       "params": [
         {
@@ -331,9 +331,9 @@
           "type": "text"
         },
         {
-          "key": "folder",
-          "label": "Dossier (sous la racine média)",
-          "type": "text"
+          "key": "bin",
+          "label": "Bin où ranger les clips (identifiant, 0 = aucun)",
+          "type": "number"
         },
         {
           "key": "segment_duration",
@@ -552,11 +552,11 @@
       "type": "text"
     },
     {
-      "id": "folder",
-      "label": "Dossier d'enregistrement",
+      "id": "bin",
+      "label": "Bin où ranger les clips",
       "endpoint": "/status",
-      "path": "folder",
-      "type": "text"
+      "path": "bin",
+      "type": "number"
     },
     {
       "id": "name_template",

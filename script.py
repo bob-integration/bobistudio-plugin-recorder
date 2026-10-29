@@ -1767,6 +1767,10 @@ class ControlHandler(BaseHTTPRequestHandler):
                 "size_bytes":       size,
                 "video_shm":        s["video_shm"],
                 "audio_shm":        s.get("audio_shm_1", s.get("audio_shm", "")),
+                # Une clé PAR ENTRÉE audio, celle que déclare le manifeste (`state_field: audio_shm_{{i1}}`) :
+                # la page Câbles et l'accueil lisent l'entrée réelle là — sans elle, l'audio câblé
+                # s'affichait « (vide) » alors qu'il était enregistré (recette Z8, 29/10).
+                **{{"audio_shm_%d" % (i + 1): s.get("audio_shm_%d" % (i + 1), "") for i in range(AUDIO_COUNT)}},
                 "source_video": {{
                     "shm":       s["video_shm"],
                     "width":     lyt["width"],  "height":    lyt["frame_height"],

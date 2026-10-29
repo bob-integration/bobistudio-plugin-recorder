@@ -1,7 +1,11 @@
 {
-  "version": "0.27.3",
+  "version": "0.27.4",
   "date": "2026-10-29",
   "changes": {
+    "Câbles : l'audio câblé enfin visible (0.27.4)": [
+      "La page Câbles (et l'accueil) affichait « Audio 1 (vide) » sur un recorder qui recevait et enregistrait bien son audio (recette Z8, 29/10) : elle lit chaque entrée sous la clé que déclare le manifeste (audio_shm_1, audio_shm_2…), et l'état du recorder ne publiait que audio_shm. Il publie désormais une clé par entrée audio ; rien ne change dans ce qui est enregistré.",
+      "Redéploiement du conteneur nécessaire."
+    ],
     "REC (bascule) (0.27.3)": [
       "Nouvelle action « REC (bascule) » (demande de la recette, 29/10) : un seul geste lance l'enregistrement s'il est arrêté, l'arrête s'il tourne — pour une touche de pupitre. Elle suit l'état réel `recording` : touche allumée dans le workspace, « REC (bascule) ON / OFF » dans le nom d'une touche MACRO de l'ATEM. Les actions Démarrer / Arrêter restent.",
       "Redéploiement du conteneur nécessaire."

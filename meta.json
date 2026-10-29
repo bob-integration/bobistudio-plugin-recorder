@@ -1,7 +1,11 @@
 {
-  "version": "0.27.2",
+  "version": "0.27.3",
   "date": "2026-10-29",
   "changes": {
+    "REC (bascule) (0.27.3)": [
+      "Nouvelle action « REC (bascule) » (demande de la recette, 29/10) : un seul geste lance l'enregistrement s'il est arrêté, l'arrête s'il tourne — pour une touche de pupitre. Elle suit l'état réel `recording` : touche allumée dans le workspace, « REC (bascule) ON / OFF » dans le nom d'une touche MACRO de l'ATEM. Les actions Démarrer / Arrêter restent.",
+      "Redéploiement du conteneur nécessaire."
+    ],
     "Plus de dossier : la base des médias et un bin (0.27.2)": [
       "En local, l'exploitant n'a plus de dossier à choisir (décision du 29/10) : ses clips sont dans la base des médias, dans le projet du recorder, et se rangent dans des bins. Le champ « Dossier » disparaît de la fenêtre Réglages, des préréglages, de l'onglet « Tous les recorders » et des macros ; un dossier enregistré dans un ancien préréglage est ignoré.",
       "★ Nouveau réglage « Bin » (fenêtre Réglages, action groupée, macros « Régler » et `start`, état lisible) : chaque clip est rangé dans ce bin quand la base l'importe. Bins ordinaires globaux ou du projet du recorder seulement. Propre à chaque recorder, hors préréglage.",

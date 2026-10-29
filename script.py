@@ -1862,7 +1862,12 @@ class ControlHandler(BaseHTTPRequestHandler):
                         state["fmt"] = body["format"]
             self._reply(200, {{"ok": True}})
         elif self.path == "/start":
+            # {{toggle: true}} = BASCULE REC (une touche de pupitre n'a qu'un geste ; demande de la
+            # recette du 29/10, sur le modèle de « Boucle (bascule) » du player) : en cours → arrêt.
             if rec["sess"] is not None:
+                if body.get("toggle"):
+                    _stop_record()
+                    self._reply(200, {{"ok": True, "recording": False}}); return
                 self._reply(200, {{"ok": True, "already": True}}); return
             with state_lock:
                 _apply_settings(body)
@@ -1875,10 +1880,10 @@ class ControlHandler(BaseHTTPRequestHandler):
             t_end = time.time() + 2.0
             while sess.seg is None and not sess.done.is_set() and time.time() < t_end:
                 time.sleep(0.01)
-            self._reply(200, {{"ok": True, "file": sess.seg.path if sess.seg else "",
+            self._reply(200, {{"ok": True, "recording": True, "file": sess.seg.path if sess.seg else "",
                                "error": sess.err}})
         elif self.path == "/config":
-            # Réglages SANS lancer d'enregistrement (préréglage, dossier, nom du prochain fichier).
+            # Réglages SANS lancer d'enregistrement (préréglage, bin, nom du prochain fichier).
             # Pris en compte au prochain /start ; un enregistrement en cours garde les siens.
             try:
                 with state_lock:

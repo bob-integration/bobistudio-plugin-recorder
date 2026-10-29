@@ -10,7 +10,7 @@ La page ne garde que l'**exploitation** : source, **nom du prochain enregistreme
 - **Appliquer** n'interrompt jamais un enregistrement : le réglage vaut pour le suivant.
 - Onglet **Tous les recorders** : un tableau (source, nom du prochain fichier modifiable dans la cellule, préréglage et écart, état, durée, espace). Sélection multiple : appliquer un préréglage, changer le bin (ceux du projet du recorder ouvert, et les bins globaux ; un recorder d'un autre projet est refusé), REC / STOP groupés.
 - **Créer plusieurs…** : préréglage, nombre, nœud, modèle de nom (`{n}` = numéro) et sources (une par ligne, `vidéo[, audio]`) ; un recorder par source, le même préréglage partout.
-- **Macros** : action « Régler » (tous les réglages d'un préréglage, plus nom et bin), « Appliquer un préréglage » (rappel du store), et `start` accepte nom et bin (identifiant du bin, 0 = aucun). États lisibles : préréglage, bin, nom, durée, espace libre.
+- **Macros** : action « Régler » (tous les réglages d'un préréglage, plus nom et bin), « Appliquer un préréglage » (rappel du store), et `start` accepte nom et bin (identifiant du bin, 0 = aucun). **REC (bascule)** : un seul geste pour une touche de pupitre — lance l'enregistrement s'il est arrêté, l'arrête s'il tourne ; la touche s'allume selon l'état réel (sur l'ATEM, son nom finit par ON / OFF). États lisibles : préréglage, bin, nom, durée, espace libre.
 
 ## Sources
 

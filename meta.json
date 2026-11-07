@@ -1,7 +1,11 @@
 {
-  "version": "0.27.4",
-  "date": "2026-10-29",
+  "version": "0.27.5",
+  "date": "2026-11-07",
   "changes": {
+    "Rattrapage dans l'anneau MXL (0.27.5)": [
+      "Un fil de capture réveillé en retard répétait l'image précédente alors que la bonne était encore dans l'anneau MXL (200 ms par défaut) : la marge réelle était de 4 trames. En retard, la capture tente désormais une lecture courte et bornée ; l'image n'est remplacée que si l'anneau l'a écrasée. Nouveau compteur `late_reads` sur /status (trames rattrapées). L'audio relisait déjà en retard.",
+      "Redéploiement du conteneur nécessaire."
+    ],
     "Câbles : l'audio câblé enfin visible (0.27.4)": [
       "La page Câbles (et l'accueil) affichait « Audio 1 (vide) » sur un recorder qui recevait et enregistrait bien son audio (recette Z8, 29/10) : elle lit chaque entrée sous la clé que déclare le manifeste (audio_shm_1, audio_shm_2…), et l'état du recorder ne publiait que audio_shm. Il publie désormais une clé par entrée audio ; rien ne change dans ce qui est enregistré.",
       "Redéploiement du conteneur nécessaire."

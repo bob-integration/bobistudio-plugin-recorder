@@ -868,6 +868,11 @@ _PIPE_QUEUE = 8                       # unités d'avance par tube vers ffmpeg
 # codecs intra n'ont pas ce délai). La vidéo ne doit jamais attendre l'audio.
 _AUDIO_PIPE_QUEUE = 512
 _WAIT_FRAMES = 4                      # attente d'une source en retard avant de remplacer (trames)
+# A capture thread woken up AFTER the deadline still reads the grain if the ring holds it: the real
+# margin is the ring (`mxl_history_ms`, 200 ms by default), not `_WAIT_FRAMES`. Until 0.27.4 a late
+# thread repeated the previous image while the right one was still there (2026-11-07). One short,
+# bounded try per late grain: present → read, overwritten or never written → replaced.
+_LATE_TRY_NS = 1_000_000
 _STALL_S = 10                         # ffmpeg qui n'accepte plus rien : déclaré en échec
 
 def _frame_sample(k, lyt):
@@ -1320,6 +1325,16 @@ def _wait_until(deadline_ns):
 
 def _get_grain(vr, idx, deadline_ns, size):
     """Grain `idx` complet, en attendant jusqu'à l'échéance TAI. None si absent/trop tard."""
+    if deadline_ns - bobimxl.now_tai() <= 0:
+        # Late: still in the ring? (see `_LATE_TRY_NS`)
+        try:
+            g = vr.get(idx, timeout_ns=_LATE_TRY_NS)
+        except Exception:
+            return None
+        if g is None or g[2].size < size:
+            return None
+        _count("late_reads")
+        return bytes(g[2][:size])
     while True:
         left = deadline_ns - bobimxl.now_tai()
         if left <= 0:
@@ -1680,7 +1695,7 @@ def _start_record(profile_name=None, name_tpl=None, seg_s=None, tc_source=None):
         global _cur_lyt
         _cur_lyt = lyt
     with metrics_lock:
-        for key in ("video_repeated", "dropped_frames"):
+        for key in ("video_repeated", "dropped_frames", "late_reads"):
             metrics[key] = 0
         metrics["audio_free_index"] = []
         metrics["audio_silence_ms"] = [0] * AUDIO_COUNT
@@ -1756,6 +1771,8 @@ class ControlHandler(BaseHTTPRequestHandler):
                 "fps":              metrics.get("fps", 0.0),
                 "video_repeated":   metrics.get("video_repeated", 0),
                 "dropped_frames":   metrics.get("dropped_frames", 0),
+                # Grains read AFTER their deadline, still in the ring (recovered, not repeated).
+                "late_reads":       metrics.get("late_reads", 0),
                 "audio_silence_ms": list(metrics.get("audio_silence_ms") or []),
                 "audio_free_index": list(metrics.get("audio_free_index") or []),
                 "capture_latency_ms": metrics.get("capture_latency_ms"),

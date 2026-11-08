@@ -1,7 +1,12 @@
 {
-  "version": "0.27.5",
-  "date": "2026-11-07",
+  "version": "0.27.6",
+  "date": "2026-11-08",
   "changes": {
+    "Fichier mal clos signalé, alerte dès la première image perdue (0.27.6)": [
+      "Un fichier que l'encodeur n'a pas pu clore proprement (encodeur trop en retard, tué en fin d'enregistrement) laissait un fichier sans index, illisible, avec une erreur VIDE : il remonte désormais dans record_error (« fichier mal clos — probablement illisible »).",
+      "Le début de chaque enregistrement est publié sur :8080 (rec_started) : l'orchestrateur alerte dès la PREMIÈRE image perdue (jetée ou répétée), rappelle chaque minute tant que les pertes continuent, et fait le bilan à l'arrêt.",
+      "Redéploiement du conteneur nécessaire."
+    ],
     "Rattrapage dans l'anneau MXL (0.27.5)": [
       "Un fil de capture réveillé en retard répétait l'image précédente alors que la bonne était encore dans l'anneau MXL (200 ms par défaut) : la marge réelle était de 4 trames. En retard, la capture tente désormais une lecture courte et bornée ; l'image n'est remplacée que si l'anneau l'a écrasée. Nouveau compteur `late_reads` sur /status (trames rattrapées). L'audio relisait déjà en retard.",
       "Redéploiement du conteneur nécessaire."

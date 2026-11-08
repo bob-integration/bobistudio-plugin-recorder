@@ -1187,6 +1187,13 @@ class _Segment:
             self._sidecar("closed")
         log("fichier clos : %s — %d trames, ffmpeg code %s" % (self.name, self.frames, rc),
             "info" if rc == 0 else "error")
+        if rc and not self.sess.err:
+            # Z8 bench 2026-11-08: an encoder far behind was killed at the end, leaving a file
+            # without an index (unreadable) and an EMPTY record_error. The operator believed the
+            # file was good. A file not closed cleanly is an error, said at once.
+            self.sess.err = "fichier mal clos (code %s) : %s — probablement illisible" % (rc, self.name)
+            with metrics_lock:
+                metrics["record_error"] = self.sess.err
         with self.sess.loop_lock:
             self.sess.closed.append({{"path": self.path, "end": time.time(), "frames": self.frames,
                                       "files": self.files()}})
@@ -1700,6 +1707,7 @@ def _start_record(profile_name=None, name_tpl=None, seg_s=None, tc_source=None):
         metrics["audio_free_index"] = []
         metrics["audio_silence_ms"] = [0] * AUDIO_COUNT
         metrics["record_error"] = ""; metrics["ffmpeg_log"] = []; metrics["recording"] = True
+        metrics["rec_started"] = time.time()   # session identity, read by the orchestrator's loss alert
     with state_lock:
         state["recording"] = True; state["started"] = time.time(); state["profile"] = sess.profile
     rec["sess"] = sess

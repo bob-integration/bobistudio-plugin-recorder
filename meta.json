@@ -1,7 +1,10 @@
 {
-  "version": "0.27.6",
-  "date": "2026-11-08",
+  "version": "0.27.7",
+  "date": "2026-11-09",
   "changes": {
+    "Grain audio : commentaire (0.27.7)": [
+      "Commentaire seulement : la lecture audio du bus se fait par durée d'une trame de fichier (calage A/V), indépendante du réglage mxl_audio_grain_us. Aucun changement de comportement."
+    ],
     "Fichier mal clos signalé, alerte dès la première image perdue (0.27.6)": [
       "Un fichier que l'encodeur n'a pas pu clore proprement (encodeur trop en retard, tué en fin d'enregistrement) laissait un fichier sans index, illisible, avec une erreur VIDE : il remonte désormais dans record_error (« fichier mal clos — probablement illisible »).",
       "Le début de chaque enregistrement est publié sur :8080 (rec_started) : l'orchestrateur alerte dès la PREMIÈRE image perdue (jetée ou répétée), rappelle chaque minute tant que les pertes continuent, et fait le bilan à l'arrêt.",

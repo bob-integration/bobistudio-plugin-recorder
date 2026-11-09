@@ -1361,6 +1361,9 @@ def _get_grain(vr, idx, deadline_ns, size):
             return None
 
 
+# The core setting mxl_audio_grain_us (bobimxl.audio_grain) does not apply here: `n` is the span of
+# audio belonging to ONE file frame (A/V lock, frame boundaries), not a bus unit. read_from() takes
+# any sample count on the continuous ring, so one read per frame is already independent of the grain.
 def _get_audio(ar, s0, n, deadline_ns):
     """Échantillons [s0, s0+n) (n, 8) float32, en attendant jusqu'à l'échéance. None sinon."""
     while True:

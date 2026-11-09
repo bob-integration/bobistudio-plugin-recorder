@@ -1,7 +1,10 @@
 {
-  "version": "0.27.7",
+  "version": "0.27.8",
   "date": "2026-11-09",
   "changes": {
+    "Version minimale du cœur déclarée (0.27.8)": [
+      "Le manifeste déclare `requires.core_min` = 0.9.14 : l'orchestrateur refuse de l'installer sur un cœur plus ancien et le dit. Valeur = le cœur avec lequel la version précédente a été faite. Rien ne change dans le conteneur : rien à redéployer."
+    ],
     "Grain audio : commentaire (0.27.7)": [
       "Commentaire seulement : la lecture audio du bus se fait par durée d'une trame de fichier (calage A/V), indépendante du réglage mxl_audio_grain_us. Aucun changement de comportement."
     ],

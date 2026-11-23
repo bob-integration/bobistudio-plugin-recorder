@@ -1,7 +1,10 @@
 {
-  "version": "0.27.8",
-  "date": "2026-11-09",
+  "version": "0.27.9",
+  "date": "2026-11-23",
   "changes": {
+    "Capture en priorité temps réel (0.27.9)": [
+      "Le fil qui lit le bus MXL passe en priorité temps réel, au chiffre que l'orchestrateur donne au rôle « programme » (5) : réveillé en retard, il trouvait l'image déjà écrasée et répétait la précédente. L'écriture des fichiers et l'encodeur restent en priorité normale. La fiche du conteneur affiche la priorité obtenue dès le premier enregistrement."
+    ],
     "Version minimale du cœur déclarée (0.27.8)": [
       "Le manifeste déclare `requires.core_min` = 0.9.14 : l'orchestrateur refuse de l'installer sur un cœur plus ancien et le dit. Valeur = le cœur avec lequel la version précédente a été faite. Rien ne change dans le conteneur : rien à redéployer."
     ],

@@ -1426,9 +1426,24 @@ class _Reopener:
         return True
 
 
+# REAL-TIME PRIORITY (0.27.9): the capture thread, and it alone, in SCHED_FIFO at the number the
+# orchestrator gives for the role `resources.realtime: program` (app/realtime.py). A capture woken late
+# finds its grain overwritten by the ring and repeats the previous image (cf. _LATE_TRY_NS). The writer,
+# the pipe feeders and ffmpeg stay at normal priority: they are paced by queues, not by the clock, and
+# ffmpeg is spawned by the writer thread, so it does not inherit the policy.
+RT_PRIORITY = bobimxl.rt_priority(CONFIG) if hasattr(bobimxl, "rt_promote") else 0
+
+
 def _capture(sess):
     """Fil 1 : lit la trame k et son audio dans le bus MXL, dans l'ordre des index, sans jamais
     en sauter un ; remplace ce qui manque. S'arrête sur `stop_evt` entre deux trames."""
+    if hasattr(bobimxl, "rt_promote"):
+        bobimxl.rt_promote(RT_PRIORITY)
+        rt = bobimxl.rt_state()
+    else:
+        rt = dict(rt_priority=0, rt_priority_error="orchestrator too old: no bobimxl.rt_promote")
+    with metrics_lock:
+        metrics.update(rt)                   # published from the first recording on
     vname, vr, anames, ars = _open_inputs()
     reo = _Reopener()
     lyt = sess.lyt

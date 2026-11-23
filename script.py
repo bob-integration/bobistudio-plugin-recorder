@@ -1236,6 +1236,8 @@ class _Session:
         with self.cv:
             if self.q_bytes + nbytes > _UNIT_QUEUE_BYTES:
                 _count("dropped_frames")
+                if _DW is not None:
+                    _DW.skipped(1)           # a frame that never reaches the file
                 return
             self.q.append((unit, nbytes)); self.q_bytes += nbytes
             self.cv.notify()
@@ -1433,6 +1435,26 @@ class _Reopener:
 # ffmpeg is spawned by the writer thread, so it does not inherit the policy.
 RT_PRIORITY = bobimxl.rt_priority(CONFIG) if hasattr(bobimxl, "rt_promote") else 0
 
+# DEADLINE WITNESS (P1, 2026-11-23): the common block read by the orchestrator. One cycle = one
+# captured frame, due at its read deadline (TAI, `deadline` in _capture); a frame dropped from the
+# queue is missed too. A frame repeated because the SOURCE is absent is not counted: not our miss.
+_DW = None
+
+
+def _dw_for(period_ns):
+    """The witness, rebuilt only when the frame period changes."""
+    global _DW
+    if not hasattr(bobimxl, "DeadlineWitness"):
+        return None
+    if _DW is None or abs(_DW.period_ms - period_ns / 1e6) > 1e-6:
+        _DW = bobimxl.DeadlineWitness(period_ns / 1e9)
+    return _DW
+
+
+# Published from the start, at the configured rate: an idle recorder holds no deadline but is
+# watched — without the block a Dedicated recorder would read « not guaranteed » between takes.
+_dw_for(1_000_000_000 // _DEFAULT_FPS)
+
 
 def _capture(sess):
     """Fil 1 : lit la trame k et son audio dans le bus MXL, dans l'ordre des index, sans jamais
@@ -1451,6 +1473,7 @@ def _capture(sess):
     k = sess.k0
     last = lyt["empty"]
     period = _frame_time_ns(1, lyt)
+    dw = _dw_for(period)                     # cf. DEADLINE WITNESS
     win_t = time.time(); win_n = 0
     while not sess.stop_evt.is_set():
         # Recâblage à chaud : les index étant des instants TAI, la nouvelle source se lit à la
@@ -1474,6 +1497,8 @@ def _capture(sess):
                 vb = _weave_fields(a, b, lyt) if (a is not None and b is not None) else None
             else:
                 vb = _get_grain(vr, k, deadline, lyt["fr_sz"])
+            if vb is not None and dw is not None:
+                dw.done(deadline)            # read, on time or late (late_reads)
         reo.check("v", vr, vb is None, "entrée vidéo %r" % vname)
         if vb is None:
             vb = last
@@ -1762,6 +1787,8 @@ class MetricsHandler(BaseHTTPRequestHandler):
         # comblement d'un trou par le producteur — cadence, index et statut de lecture restent
         # tous parfaits pendant l'épisode. Calculé à la requête : aucun coût par trame.
         payload["invalid_grains"] = bobimxl.invalid_grains_report()
+        if _DW is not None:
+            payload["deadline"] = _DW.report()       # cf. DEADLINE WITNESS
         self.send_response(200); self.send_header("Content-Type", "application/json")
         self.end_headers(); self.wfile.write(json.dumps(payload).encode())
     def log_message(self, *a): pass

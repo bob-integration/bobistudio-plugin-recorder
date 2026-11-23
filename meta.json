@@ -1,7 +1,10 @@
 {
-  "version": "0.27.9",
+  "version": "0.27.10",
   "date": "2026-11-23",
   "changes": {
+    "Témoin d'échéance (0.27.10)": [
+      "Le fil de capture publie le bloc commun `deadline` sur :8080 : une trame est due à son échéance de lecture ; une trame jetée faute de place dans la file compte aussi. Une trame répétée parce que la source manque ne compte pas. L'orchestrateur le relève : un enregistreur Dédié n'est garanti que s'il n'a manqué aucune échéance en 24 h."
+    ],
     "Capture en priorité temps réel (0.27.9)": [
       "Le fil qui lit le bus MXL passe en priorité temps réel, au chiffre que l'orchestrateur donne au rôle « programme » (5) : réveillé en retard, il trouvait l'image déjà écrasée et répétait la précédente. L'écriture des fichiers et l'encodeur restent en priorité normale. La fiche du conteneur affiche la priorité obtenue dès le premier enregistrement."
     ],

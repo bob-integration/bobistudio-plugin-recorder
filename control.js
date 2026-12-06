@@ -93,6 +93,9 @@ window.MXLPlugins["recorder"] = {
       el.querySelectorAll('[data-i18n-ph]').forEach(n => { n.placeholder = T(n.dataset.i18nPh, n.placeholder); });
       el.querySelectorAll('[data-i18n-aria]').forEach(n => n.setAttribute('aria-label', T(n.dataset.i18nAria, n.getAttribute('aria-label'))));
     }
+    // State attribute on .rc-ctl, where the CSS reads it (`.rc-ctl[data-rec="true"]`): it was set on
+    // the host, so no recording style ever applied — no red, « Enregistrer » not dimmed (2026-12-06).
+    const ctlEl = el.querySelector('.rc-ctl') || el;
     const fmtT = (k, repli, vars) => { let s = T(k, repli); for (const x in (vars || {})) s = s.split('{' + x + '}').join(vars[x]); return s; };
 
     // Bannière projet
@@ -139,11 +142,12 @@ window.MXLPlugins["recorder"] = {
     let _tab = 'one';
     function setTab(t) {
       _tab = t;
-      $$('.rc-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === t));
+      $$('.rc-tab').forEach(b => { const on = b.dataset.tab === t; b.classList.toggle('active', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); });
       $$('.rc-pane').forEach(p => { p.hidden = p.dataset.pane !== t; });
       if (t === 'all') refreshAll();
     }
-    $$('.rc-tab').forEach(b => { b.onclick = () => setTab(b.dataset.tab); });
+    // `data-label` (translated text): the theme reserves the bold width, the tabs do not shift.
+    $$('.rc-tab').forEach(b => { b.dataset.label = b.textContent.trim(); b.onclick = () => setTab(b.dataset.tab); });
 
     // ── Fenêtres ─────────────────────────────────────────────────────────
     $$('dialog [data-close]').forEach(b => { b.onclick = () => b.closest('dialog').close(); });
@@ -441,15 +445,39 @@ window.MXLPlugins["recorder"] = {
         : T('plugin.recorder.no_audio', 'pas d\'audio câblé');
     }
 
+    // Running timecode HH:MM:SS:FF: computed here from the session start, re-anchored on each
+    // /status only when it drifted more than 1/4 s (duration_s is rounded to 0.1 s: re-anchoring on
+    // every poll made the frames jump back and forth). Drawn every 40 ms at most.
+    let _tcAnchor = null, _tcFps = 25, _tcT = null;
+    const tcText = (sec, fps) => {
+      const f = Math.max(1, Math.round(fps)), tot = Math.max(0, Math.floor(sec * f)), ss = Math.floor(tot / f);
+      return [Math.floor(ss / 3600), Math.floor(ss / 60) % 60, ss % 60, tot % f].map(n => String(n).padStart(2, '0')).join(':');
+    };
+    const tcEl = $('.rc-tc-val');
+    function tcDraw() {
+      _tcT = null;
+      if (!el.isConnected || _tcAnchor == null) return;
+      const v = tcText((performance.now() - _tcAnchor) / 1000, _tcFps);
+      if (tcEl.textContent !== v) tcEl.textContent = v;
+      _tcT = setTimeout(() => requestAnimationFrame(tcDraw), 40);
+    }
+    function tcSync(s, rec) {
+      if (!rec) { _tcAnchor = null; tcEl.textContent = '--:--:--:--'; return; }
+      _tcFps = Number((s.source_video || {}).fps) || Number(s.fps) || 25;
+      const a = performance.now() - (Number(s.duration_s) || 0) * 1000;
+      if (_tcAnchor == null || Math.abs(a - _tcAnchor) > 250) _tcAnchor = a;
+      if (!_tcT) tcDraw();
+    }
+
     async function refresh() {
       try {
         const s = await (await api('/status')).json();
         lastStatus = s;
         const rec = !!s.recording;
         scanAfterTransition(rec);
-        el.dataset.rec = rec ? 'true' : 'false';
+        ctlEl.dataset.rec = rec ? 'true' : 'false';
         $('.rc-state-label').textContent = rec ? 'REC' : T('plugin.recorder.st_stopped','Arrêté');
-        $('.rc-dur').textContent  = rec ? fmtDur(s.duration_s) : '—';
+        tcSync(s, rec);
         $('.rc-size').textContent = rec ? fmtSize(s.size_bytes) : '—';
         $('.rc-fps').textContent  = rec ? (s.fps || 0) + ' fps'  : '—';
         $('.rc-free').textContent = fmtT('plugin.recorder.free', 'Espace restant : {v}', {v: fmtFree(s.free_bytes)});
@@ -483,7 +511,7 @@ window.MXLPlugins["recorder"] = {
         renderPresetLine();
         $('.rc-version').textContent = 'v' + (s.plugin_version || '?');
       } catch (e) {
-        el.dataset.rec = 'false';
+        ctlEl.dataset.rec = 'false';
         $('.rc-state-label').textContent = 'indisponible';
       }
     }

@@ -6,6 +6,7 @@
   --rc-rec-soft:   oklch(0.65 0.18 25 / 0.12);
   --rc-rec-border: oklch(0.65 0.18 25 / 0.35);
   --rc-rec-dim:    oklch(0.50 0.12 25);
+  --rc-rec-solid:  oklch(0.57 0.22 27);   /* REC light and edge: a plain red, readable from afar */
 }
 
 .rc-ctl {
@@ -37,10 +38,23 @@
   transition: background 200ms, border-color 200ms;
 }
 
+/* Recording: a red edge around the head (no tint: the 12 % red background did not read as « recording »). */
 .rc-ctl[data-rec="true"] .rc-head {
-  background: var(--rc-rec-soft);
-  border-color: var(--rc-rec-border);
+  box-shadow: inset 0 0 0 2px var(--rc-rec-solid);
+  border-color: var(--rc-rec-solid);
 }
+
+.rc-head-main {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+/* Running timecode, shared readout at a large size; muted when stopped. */
+.rc-runtc { font-size: 2.1em; padding: 2px 12px; }
+.rc-runtc b { color: var(--text-muted); letter-spacing: 0.02em; }
+.rc-ctl[data-rec="true"] .rc-runtc b { color: var(--text-strong); }
 
 .rc-head-state {
   display: flex;
@@ -59,9 +73,14 @@
 }
 
 .rc-ctl[data-rec="true"] .rc-dot {
-  background: var(--rc-rec);
+  background: #fff;
   animation: rc-pulse 1.4s ease-in-out infinite;
 }
+
+/* REC light: solid red pill, white text and pulsing dot. */
+.rc-head-state { border-radius: 4px; padding: 3px 0; }   /* no fade: a REC light switches at once */
+.rc-ctl[data-rec="true"] .rc-head-state { background: var(--rc-rec-solid); padding: 3px 10px; }
+@media (prefers-reduced-motion: reduce) { .rc-ctl[data-rec="true"] .rc-dot { animation: none; } }
 
 @keyframes rc-pulse {
   0%, 100% { opacity: 1; }
@@ -78,7 +97,9 @@
 }
 
 .rc-ctl[data-rec="true"] .rc-state-label {
-  color: var(--rc-rec);
+  color: #fff;
+  font-size: 0.95em;
+  letter-spacing: 2px;
 }
 
 .rc-head-stats {
@@ -303,7 +324,9 @@
   flex-shrink: 0;
 }
 
-.rc-ctl input {
+/* The recorder's own fields only: on the media library's checkbox (« Avec le contenu des sous-bins »),
+   min-width 160 px squeezed its label to one word per line (2026-12-06). */
+.rc-ctl input:not([type=checkbox]):not([type=radio]):not(.ml input) {
   background: var(--bg-input);
   color: var(--text);
   border: 1px solid var(--border);
@@ -315,7 +338,7 @@
   transition: border-color 120ms;
 }
 
-.rc-ctl input:focus {
+.rc-ctl input:not([type=checkbox]):not([type=radio]):not(.ml input):focus {
   outline: none;
   border-color: var(--accent);
 }
@@ -469,12 +492,8 @@
 /* ── Version allégée : exploitation + fenêtres + vue d'ensemble ─────────────────────────── */
 .rc-ctl [hidden] { display: none !important; }
 
-.rc-tabs { display: flex; gap: 2px; padding: 6px 16px 0; border-bottom: 1px solid var(--border); }
-.rc-tab {
-  padding: 6px 14px; background: transparent; border: 1px solid transparent; border-bottom: none;
-  border-radius: 4px 4px 0 0; color: var(--text-muted); font-size: 0.85em; cursor: pointer;
-}
-.rc-tab.active { color: var(--text); background: var(--bg-elev); border-color: var(--border); }
+/* Tabs: the theme's `.tabs-line` (base.css); only the side margin is the recorder's. */
+.rc-tabs { padding: 0 8px; }
 
 .rc-oper { display: flex; flex-direction: column; gap: 0; border-bottom: 1px solid var(--border); }
 .rc-oper-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 16px; }

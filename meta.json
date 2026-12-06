@@ -1,7 +1,11 @@
 {
-  "version": "0.27.10",
-  "date": "2026-11-23",
+  "version": "0.27.11",
+  "date": "2026-12-06",
   "changes": {
+    "Signal REC franc et timecode qui défile (0.27.11)": [
+      "Pendant l'enregistrement : voyant REC rouge plein, point pulsé, liseré rouge autour de l'en-tête ; rien de rouge à l'arrêt (le fond rouge à 12 % ne se voyait pas). La durée devient un grand timecode HH:MM:SS:FF, calculé dans la page et recalé à chaque relevé d'état, comme celui du Player.",
+      "Bibliothèque : la case « Avec le contenu des sous-bins » n'est plus écrasée en colonne étroite (la règle des champs du recorder lui donnait 160 px de large)."
+    ],
     "Témoin d'échéance (0.27.10)": [
       "Le fil de capture publie le bloc commun `deadline` sur :8080 : une trame est due à son échéance de lecture ; une trame jetée faute de place dans la file compte aussi. Une trame répétée parce que la source manque ne compte pas. L'orchestrateur le relève : un enregistreur Dédié n'est garanti que s'il n'a manqué aucune échéance en 24 h."
     ],

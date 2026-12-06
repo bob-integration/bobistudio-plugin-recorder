@@ -6,22 +6,26 @@
     <span data-i18n="plugin.recorder.storage_all">Stockage : tous les projets (aucun projet assigné)</span>
   </div>
 
-  <div class="rc-tabs" role="tablist">
-    <button class="rc-tab active" data-tab="one" role="tab" data-i18n="plugin.recorder.tab_one">Ce recorder</button>
-    <button class="rc-tab" data-tab="all" role="tab" data-i18n="plugin.recorder.tab_all">Tous les recorders</button>
+  <!-- The theme's tabs (`.tabs-line`: accent bar under the active one), asked 2026-12-06. -->
+  <div class="rc-tabs tabs-line" role="tablist">
+    <button type="button" class="tab rc-tab active" data-tab="one" role="tab" aria-selected="true"><span data-i18n="plugin.recorder.tab_one">Ce recorder</span></button>
+    <button type="button" class="tab rc-tab" data-tab="all" role="tab" aria-selected="false"><span data-i18n="plugin.recorder.tab_all">Tous les recorders</span></button>
   </div>
 
   <!-- ═══ Exploitation : un seul recorder ═══ -->
   <div class="rc-pane" data-pane="one">
   <!-- Statut principal -->
   <div class="rc-head">
-    <div class="rc-head-state">
-      <span class="rc-dot" aria-hidden="true"></span>
-      <span class="rc-state-label" data-i18n="plugin.recorder.st_stopped">Arrêté</span>
+    <!-- REC signal and running timecode (asked 2026-12-06): a solid red REC light and a red edge
+         while recording, nothing red when stopped; the elapsed time as HH:MM:SS:FF, like the Player. -->
+    <div class="rc-head-main">
+      <div class="rc-head-state">
+        <span class="rc-dot" aria-hidden="true"></span>
+        <span class="rc-state-label" data-i18n="plugin.recorder.st_stopped">Arrêté</span>
+      </div>
+      <div class="ctl-readout rc-runtc" role="timer" data-i18n-aria="plugin.recorder.dur_aria" aria-label="Durée"><b class="rc-tc-val">--:--:--:--</b></div>
     </div>
     <div class="rc-head-stats">
-      <span class="rc-stat rc-dur" data-i18n-aria="plugin.recorder.dur_aria" aria-label="Durée">—</span>
-      <span class="rc-sep" aria-hidden="true">·</span>
       <span class="rc-stat rc-size" data-i18n-aria="plugin.recorder.size_aria" aria-label="Taille">—</span>
       <span class="rc-sep" aria-hidden="true">·</span>
       <span class="rc-stat rc-fps" aria-label="FPS">—</span>
